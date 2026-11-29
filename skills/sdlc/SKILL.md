@@ -68,6 +68,11 @@ breached metric: write `intent.md` with `Source:` naming it and the evidence, th
 
 ## 3. The review loop (lanes M and L): at most three reviews
 
+At task kickoff, state the review budget and when a follow-up round is needed. The default is one full
+R1 and up to two scoped follow-ups for open findings. The owner can set a lower cap for the task. Still
+run R1, verify the fixes, and name any Must-fix or Should-fix items whose independent recheck was cut.
+An open Must-fix at the cap stays open for the owner, even if other checks pass.
+
 The reviewer (role `review`) is always a fresh context. Its model follows the reasoning the round needs:
 - R1 on lane L (several modules, `riskyPaths`): the most capable model. On Claude Code pass `model: opus`.
 - R1 on lane M, and scoped R2/R3 (checking named findings): a mid-tier model. On Claude Code pass `model: sonnet`.
@@ -96,10 +101,10 @@ not, new files included) and the rule cards that bind it.
 3. **R2, scoped.** Package the fix only: `review-package.mjs <base> --since <snapshot>`, where `<snapshot>` is the
    `Snapshot:` line of the R1 package. Dispatch with `mode: scoped`, that package and the open findings only.
 4. Still open after R2: one more fix pass, then **R3, scoped**, the last one, packaged `--since` the R2 snapshot.
-5. Anything open after R3 stops the loop: hand it to the user with your rulings. A fourth round does not
+5. Anything open at the task's cap stops the loop: hand it to the user with your rulings. A fourth round does not
    converge; the problem is in the plan or the spec.
 
-Skip none of the three steps you need, add none beyond them, and never review the whole diff again in R2 or R3.
+Within the task budget, run the rounds needed. Never review the whole diff again in R2 or R3.
 
 The cap is per change. New scope that arrives after the loop has ended (a feature or bug added to the request, not
 a fix for a finding) is a new change: pick its lane, and it gets its own R1 to R3 from a new `<base>`. Say so in
@@ -112,6 +117,10 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 - UI changes were opened in the running app; say what you exercised.
 - Every Minor is fixed (the pass after the loop) unless the user deferred it. Debt is only what the user deferred and
   deliberate `shortcut:` limits with their trigger; an item there is paid in a later change, never left by default.
+- In the handoff, record the review budget and rounds used, the base and snapshot IDs or committed diff,
+  and each verification command with its result and elapsed time when measured. Give skipped or timed-out
+  checks a reason. Keep this evidence in the task's review artifact when it has one. A temporary package
+  path alone does not preserve the result.
 - Report: what changed, the review rounds used, every `Ruling:`, the Minors fixed, and the debt you added
   (`shortcut:` comments and user-deferred items, appended to the file named by `debt` in sdlc.json, `docs/debt.md`
   when it names none).

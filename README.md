@@ -109,6 +109,8 @@ Why the hooks are built this way: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 In a folder that holds several repos, the Stop hook verifies each child repo with its own `sdlc.json` that the
 session changed. Secret
 scanning (keys and tokens written into tracked files) is on unless `"secrets": false`.
+On native Windows, install Git for Windows. The hooks prefer Git Bash from its standard installation
+folders over the WSL launcher. For a custom installation, add its `bin` directory to local `pathPrepend`.
 
 ## Evals
 

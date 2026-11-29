@@ -21,3 +21,10 @@ Hand-written task rows live in the user's sheet; this file holds what the agent 
 - **P10 (2026-11-24, 0.5.9)** The reviewer agent defaulted to `opus`, so every call without a `model` ran on the
   most expensive tier: 58 of 78 opus reviews in the wattprint pilot, and the plugin was 11 % of the owner's usage.
   The default is now `sonnet`; the skill tells lane L R1 to pass `opus` (still the only round that needs it).
+
+- **P11 (2026-11-30, 0.5.10)** On native Windows the hook resolved the WSL launcher and failed before
+  running the repository check. The colon-separated `pathPrepend` was also invalid for Windows. The
+  runner now uses the platform separator and puts standard Git Bash locations before the inherited PATH.
+- **P12 (2026-11-30, 0.5.10)** WattPrint privacy requested one round to save time. SOA used a second
+  scoped round to confirm two fixes. The task handoff now states the review budget, the rounds used and
+  the outcome of each check so a temporary package is optional for reading the result.

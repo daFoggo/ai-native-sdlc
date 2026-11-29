@@ -17,7 +17,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { dirname, join, matchesGlob, relative, resolve } from "node:path"
+import { delimiter, dirname, join, matchesGlob, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { configDir, loadConfig, matchingRules } from "../skills/sdlc/scripts/review-package.mjs"
@@ -62,7 +62,13 @@ const readState = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : 
 
 function env(config) {
   const extra = (config.pathPrepend ?? []).map((p) => p.replace(/^~(?=\/|$)/, homedir()))
-  return { ...process.env, PATH: [...extra, process.env.PATH].join(":") }
+  // Prefer Git Bash over the System32 WSL launcher for native Windows commands.
+  if (process.platform === "win32") {
+    for (const git of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs")]) {
+      if (git && existsSync(join(git, "Git", "bin", "bash.exe"))) extra.push(join(git, "Git", "bin"))
+    }
+  }
+  return { ...process.env, PATH: [...extra, process.env.PATH].filter(Boolean).join(delimiter) }
 }
 
 function run(cmd, cwd, config, timeoutSec = 120) {

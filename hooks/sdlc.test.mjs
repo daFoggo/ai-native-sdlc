@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, join } from "node:path"
 import { after, test } from "node:test"
@@ -28,6 +28,32 @@ const edit = (root, rel, extra = {}) => ({ tool_name: "Edit", tool_input: { file
 const reason = (g) => g?.reason ?? null
 const fixture = (name, cwd, host = "codex") =>
   JSON.parse(readFileSync(new URL(`./fixtures/${host}/${name}`, import.meta.url), "utf8").replaceAll("__CWD__", JSON.stringify(cwd).slice(1, -1))) // escaped: a Windows path has "\"
+
+const bash = process.platform === "win32"
+  ? [process.env.ProgramFiles, process.env["ProgramFiles(x86)"],
+    process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs")]
+    .filter(Boolean).map((dir) => join(dir, "Git", "bin", "bash.exe")).find(existsSync) ?? "bash"
+  : "bash"
+
+test("Windows hooks select Git Bash and preserve a custom PATH prefix", { skip: process.platform !== "win32" }, (t) => {
+  if (bash === "bash") {
+    t.skip("standard Git Bash installation unavailable")
+    return
+  }
+
+  const root = repo({ check: [{ glob: "*.ts", run: "command -v diff >/dev/null && command -v cmp >/dev/null" }] })
+  writeFileSync(join(root, "a.ts"), "")
+  assert.equal(check(edit(root, "a.ts")), null)
+
+  const prefix = join(BASE, "sdlc custom bin")
+  mkdirSync(prefix)
+  const prefixed = repo({
+    pathPrepend: [prefix],
+    check: [{ glob: "*.ts", run: '[[ ":$PATH:" == *"/sdlc custom bin:"* ]]' }],
+  })
+  writeFileSync(join(prefixed, "a.ts"), "")
+  assert.equal(check(edit(prefixed, "a.ts")), null)
+})
 
 test("guard denies protected paths and allows the rest", () => {
   const root = repo({ protect: [{ glob: "vendor/**", reason: "vendored" }] })
@@ -208,11 +234,11 @@ test("bash: files a shell command changed get the same check, and fix mode repor
     }).stdout
   const runBash = (cmd) => {
     hook("guard", cmd)
-    execFileSync("bash", ["-c", cmd], { cwd: root })
+    execFileSync(bash, ["-c", cmd], { cwd: root })
     return hook("bash", cmd)
   }
   // Touch old.ts back in time so only the command's own writes count.
-  execFileSync("touch", ["-d", "2020-01-01", join(root, "old.ts")])
+  utimesSync(join(root, "old.ts"), new Date("2020-01-01"), new Date("2020-01-01"))
   assert.equal(runBash("echo good > a.ts"), "")
   const out = JSON.parse(runBash("echo bad > 'b c.ts'")).hookSpecificOutput.additionalContext
   assert.match(out, /check failed on b c\.ts/)
@@ -450,7 +476,7 @@ test("R2-3: shell deletes, same-command commits and big commands still report pr
     const call = { session_id: `r23${process.pid}${Date.now()}`, tool_use_id: `b${n++}`, tool_name: "Bash", tool_input: { command: cmd }, cwd: root }
     const run = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(call), encoding: "utf8" }).stdout
     run("guard")
-    execFileSync("bash", ["-c", cmd], { cwd: root })
+    execFileSync(bash, ["-c", cmd], { cwd: root })
     return run("bash")
   }
   assert.match(shell("rm vendor/x.ts"), /vendor\/x\.ts is protected/)
@@ -499,7 +525,7 @@ test("R3-2: commits brought in by merge, pull or checkout are not blamed on the 
     const call = { session_id: `r32${process.pid}${Date.now()}`, tool_use_id: `c${n++}`, tool_name: "Bash", tool_input: { command: cmd }, cwd: root }
     const run = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(call), encoding: "utf8" }).stdout
     run("guard")
-    execFileSync("bash", ["-c", cmd], { cwd: root })
+    execFileSync(bash, ["-c", cmd], { cwd: root })
     return run("bash")
   }
   const git = "git -c user.email=e@x -c user.name=e"
