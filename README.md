@@ -87,15 +87,27 @@ steps whose evidence a change touched (`## Flows touched`) and evidence files th
 those steps into its Areas of concern. The package lists files under `artifacts` instead of inlining them: the
 spec and plan reach the reviewer by path.
 
-`skills` routes code to the skills a repo installs for it: skills load from a one-line description among many, so
-agents often skip them. The guard refuses the first edit of a matching file until that skill is loaded (a Skill
-call, plain or `plugin:name`), once per skill and per subagent, so the next edit always passes. On hosts with no
-skill event (Codex) the refusal works as a reminder.
+`skills` maps paths to optional skill suggestions. Once you know the paths, run
+`node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]` from your working directory to see matches, including
+planned files. After a tool writes files, SDLC groups fresh suggestions into one message and remembers them
+per repo, skill and agent. On hosts that report Skill calls, already-loaded skills are omitted. Choose what
+fits the task and use repo guidance when a skill is unavailable.
 
 `models` maps a subagent type to the model it runs on. On Claude Code the guard hook rewrites every `Agent` call
 that names that type, so the choice holds on every machine instead of depending on the agent passing `model`.
 Without a map, only one floor applies: `sdlc:reviewer` never runs on `haiku`. The same hook refuses
 `superpowers:subagent-driven-development` unless `providers.build` names it.
+
+After-edit checks share a 15-second command budget per tool call. A timeout, failed shell launch, or
+missing check command is reported as pending. The hook retries a recognizable shell launch failure
+once using the system Bash or installed Git Bash when the first process could not start. Both
+attempts share the same time budget.
+
+Set `"verifyFast": "pnpm lint"` alongside `verify` to run a quick Stop gate with up to 15 seconds
+per repo and run the full `verify` at handoff. Repeated Stops with the same code, check commands and
+PATH reuse the gate result or pending status. After an external service recovers without a file or
+configuration change, invoke the pending command directly. Repos with `verify` alone retain their
+configured full Stop gate.
 
 `sdlc.local.json` beside it (gitignored) adjusts it per machine: lists add to the team's (`"pathPrepend":
 ["~/.local/node/bin"]`, an extra ban), other values replace them. `pathPrepend` reaches only the hooks' own

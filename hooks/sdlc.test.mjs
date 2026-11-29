@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
-import { basename, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
@@ -13,8 +13,6 @@ const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 // Every repo of this run lives under one folder, removed at the end, so parent-folder tests see only their own.
 const BASE = mkdtempSync(join(tmpdir(), "sdlc-suite-"))
 after(() => rmSync(BASE, { recursive: true, force: true }))
-// Calls without a session_id share this file across runs; start each run from none so seen state never carries over.
-rmSync(join(tmpdir(), "sdlc-seen-nosession.json"), { force: true })
 
 function repo(config, dir = ".claude", parent = BASE) {
   const root = mkdtempSync(join(parent, "repo-"))
@@ -53,6 +51,28 @@ test("Windows hooks select Git Bash and preserve a custom PATH prefix", { skip: 
   })
   writeFileSync(join(prefixed, "a.ts"), "")
   assert.equal(check(edit(prefixed, "a.ts")), null)
+})
+
+test("Windows retries Git Bash once if the configured Bash cannot launch", { skip: process.platform !== "win32" }, (t) => {
+  if (bash === "bash") {
+    t.skip("standard Git Bash installation unavailable")
+    return
+  }
+  const invalid = mkdtempSync(join(BASE, "invalid-bash-"))
+  writeFileSync(join(invalid, "bash.exe"), "invalid executable")
+  const cmd = "echo run >> counts; exit 1"
+  const root = repo({ pathPrepend: [invalid], check: [{ glob: "*.ts", run: cmd }] })
+  writeFileSync(join(root, "a.ts"), "")
+  assert.match(check(edit(root, "a.ts")), /Project check failed/)
+  assert.equal(readFileSync(join(root, "counts"), "utf8").trim(), "run")
+})
+
+test("Windows does not retry a started command that reports a WSL error", { skip: process.platform !== "win32" }, () => {
+  const diagnostic = "WSL (16 - Relay) ERROR: CreateProcessCommon:881: execvpe(/bin/bash) failed"
+  const root = repo({ check: [{ glob: "*.ts", run: `echo run >> counts; echo '${diagnostic}' >&2; exit 1` }] })
+  writeFileSync(join(root, "a.ts"), "")
+  assert.match(check(edit(root, "a.ts")), /Project check pending/)
+  assert.equal(readFileSync(join(root, "counts"), "utf8").trim(), "run")
 })
 
 test("guard denies protected paths and allows the rest", () => {
@@ -193,7 +213,7 @@ test("start reports config that can never work (pilot P3, P5); a healthy config 
   // A list of globs is a valid entry (wattprint-web maps one skill to two apps); 0.5.6 called it malformed.
   const list = repo({ skills: [{ glob: ["a/**", "b/**"], skill: "c" }] })
   assert.doesNotMatch(start({ cwd: list }), /Config problems/)
-  assert.match(guard({ ...edit(list, "b/x.ts"), session_id: `list-${Date.now()}` })?.reason ?? "", /`c`/)
+  assert.match(execFileSync("node", [SCRIPT, "suggest", "b/x.ts"], { cwd: list, encoding: "utf8" }), /`c`/)
   // P5: debt in a renamed sibling folder; a map folder with no map.json; a key typo the hooks would ignore silently.
   const bad = repo({ debt: "../gone/docs/debt.md", artifacts: "../nope/work", map: "docs/map", denybash: [], $schema: "x" })
   const m = start({ cwd: bad })
@@ -210,11 +230,11 @@ test("start reports config that can never work (pilot P3, P5); a healthy config 
   const off = repo({ skills: [{ glob: "**", skill: "plug:fastapi" }, { glob: "**", skill: "b" }] })
   writeFileSync(join(off, ".claude", "settings.local.json"), JSON.stringify({ skillOverrides: { b: "on" } }))
   assert.deepEqual(configProblems(off, JSON.parse(readFileSync(join(off, ".claude", "sdlc.json"), "utf8")), home), [
-    "skills: fastapi is mapped but turned off in settings (skillOverrides); the guard skips it",
+    "skills: plug:fastapi is mapped but turned off in settings (skillOverrides); suggestions omit it",
   ])
-  // The guard does not refuse an edit for a skill that cannot load.
+  // A disabled mapping produces no suggestion.
   writeFileSync(join(off, ".claude", "settings.local.json"), JSON.stringify({ skillOverrides: { fastapi: "off", b: "off" } }))
-  assert.equal(guard({ ...edit(off, "x.py"), session_id: `off-${Date.now()}` }), null)
+  assert.equal(execFileSync("node", [SCRIPT, "suggest", "x.py"], { cwd: off, encoding: "utf8" }), "")
   // R1: a malformed `skills` neither crashes start nor the guard; a folder inside the repo is made on first use.
   for (const skills of [{}, "x", [null], [{ glob: 1 }], [{ glob: [], skill: "a" }], [{ glob: ["a", 1], skill: "a" }]]) {
     const r = repo({ skills, artifacts: "docs/work" })
@@ -580,6 +600,60 @@ test("verify runs only in repos this session changed, once start has tracked the
   assert.equal(verify({ cwd: parent, session_id: session }, state).block.length, 0) // mark used up
 })
 
+test("a post-edit timeout is pending and a real check failure still reports", () => {
+  const root = repo({ check: [
+    { glob: "*.ts", run: "sleep 30", timeout: 1 },
+    { glob: "*.ts", run: "echo lint-error; exit 1" },
+  ] })
+  writeFileSync(join(root, "a.ts"), "")
+  const msg = check(edit(root, "a.ts"))
+  assert.match(msg, /Project check pending on a\.ts/)
+  assert.match(msg, /Project check failed on a\.ts[\s\S]*lint-error/)
+})
+
+test("Stop runs the quick gate and leaves the full command for handoff", () => {
+  const root = repo({ verifyFast: "exit 0", verify: "echo full-suite; exit 1" })
+  writeFileSync(join(root, "a.ts"), "")
+  const state = stateFile()
+  const r = verify({ cwd: root }, state)
+  assert.deepEqual(r.block, [])
+  assert.match(r.warn.join(), /quick verify passed[\s\S]*full-suite/)
+  assert.deepEqual(verify({ cwd: root }, state), { block: [], warn: [] })
+})
+
+test("a missing check command is pending and a corrected local command is retried on the same tree", () => {
+  const root = repo({ verify: "sdlc-no-such-check-command" })
+  writeFileSync(join(root, "a.ts"), "")
+  const state = stateFile()
+  const r = verify({ cwd: root }, state)
+  assert.deepEqual(r.block, [])
+  assert.match(r.warn.join(), /verify pending[\s\S]*command not found/)
+  writeFileSync(join(root, ".claude", "sdlc.local.json"), JSON.stringify({ verify: "echo real-failure; exit 1" }))
+  const next = verify({ cwd: root }, state)
+  assert.match(next.block.join(), /real-failure/)
+})
+
+test("a pending tracked repo retries on a local runner change but does not check another session's edits", () => {
+  const root = repo({ verify: "sdlc-no-such-check-command" })
+  writeFileSync(join(root, ".gitignore"), ".claude/sdlc.local.json\n")
+  const input = { cwd: root, session_id: "retry-tracked" }
+  const state = stateFile()
+  const pending = () => {
+    markTouched(input.session_id, root)
+    assert.match(verify(input, state).warn.join(), /verify pending/)
+  }
+  start(input, state)
+  writeFileSync(join(root, "a.ts"), "1")
+  pending()
+  const local = join(root, ".claude", "sdlc.local.json")
+  writeFileSync(local, JSON.stringify({ verify: "echo runner-changed; exit 1" }))
+  assert.match(verify(input, state).block.join(), /runner-changed/)
+  rmSync(local)
+  pending()
+  writeFileSync(join(root, "other-agent.ts"), "1")
+  assert.deepEqual(verify(input, state), { block: [], warn: [] })
+})
+
 test("a verify that runs out of time warns instead of blocking the turn", () => {
   const root = repo({ verify: "sleep 30", verifyTimeout: 1 })
   writeFileSync(join(root, "a.ts"), "1")
@@ -629,76 +703,104 @@ let skillSession = 0
 const routed = (extra = {}) => {
   const root = repo({ skills: [{ glob: "app/**/*.tsx", skill: "vercel-react-best-practices" }, { glob: "app/db/**", skill: "bar" }], ...extra })
   const session = `skills-${process.pid}-${Date.now()}-${skillSession++}`
-  const call = (tool, ti, agent) => guard({ tool_name: tool, tool_input: ti, cwd: root, session_id: session, ...(agent && { agent_id: agent }) })
+  const input = (tool, ti, agent, session_id = session) => ({ tool_name: tool, tool_input: ti, cwd: root, session_id, agent_id: agent })
+  const edit = (rel, agent, other) => input("Edit", { file_path: join(root, rel), old_string: "a", new_string: "b" }, agent, other)
   return {
     root,
-    edit: (rel, agent) => call("Edit", { file_path: join(root, rel), old_string: "a", new_string: "b" }, agent),
-    write: (rel) => call("Write", { file_path: join(root, rel), content: "x" }),
-    skill: (name, agent) => call("Skill", { skill: name }, agent),
+    edit: (rel, agent) => guard(edit(rel, agent)),
+    advice: (rel, agent, other) => {
+      mkdirSync(join(root, dirname(rel)), { recursive: true })
+      writeFileSync(join(root, rel), "ok")
+      return check(edit(rel, agent, other))
+    },
+    skill: (name, agent) => guard(input("Skill", { skill: name }, agent)),
   }
 }
 
-test("skill routing: the first edit of a mapped file is refused once, naming the skill; the next passes", () => {
+test("mapped skills advise after a multi-file patch without blocking it", () => {
   const r = routed()
-  const g = r.edit("app/page.tsx")
-  assert.equal(g?.decision, "deny")
-  assert.match(g.reason, /`vercel-react-best-practices`/)
-  assert.match(g.reason, /app\/page\.tsx/)
+  const input = {
+    cwd: r.root, session_id: "multi-advisory", tool_name: "apply_patch",
+    tool_input: { patch: "*** Begin Patch\n*** Add File: app/page.tsx\n+ok\n*** Add File: app/db/schema.sql\n+ok\n*** End Patch" },
+  }
+  assert.equal(guard(input), null)
+  mkdirSync(join(r.root, "app/db"), { recursive: true })
+  writeFileSync(join(r.root, "app/page.tsx"), "ok")
+  writeFileSync(join(r.root, "app/db/schema.sql"), "ok")
+  const out = execFileSync("node", [SCRIPT, "check"], { input: JSON.stringify(input), encoding: "utf8" })
+  const notice = JSON.parse(out).hookSpecificOutput.additionalContext
+  assert.match(notice, /Skill suggestions/)
+  assert.match(notice, /vercel-react-best-practices/)
+  assert.match(notice, /`bar`/)
+  assert.equal(check(input), null)
+})
+
+test("skill preflight can inspect a planned file without opening an edit or consuming the hint", () => {
+  const r = routed()
+  const suggest = () => execFileSync("node", [SCRIPT, "suggest", "app/new.tsx"], { cwd: r.root, encoding: "utf8" })
+  assert.match(suggest(), /vercel-react-best-practices/)
+  assert.match(suggest(), /vercel-react-best-practices/)
+  assert.equal(r.edit("app/new.tsx"), null)
+})
+
+test("skill preflight points directly to repo-local skill content", () => {
+  const r = routed()
+  const folder = join(r.root, ".agents/skills/bar")
+  mkdirSync(folder, { recursive: true })
+  writeFileSync(join(folder, "SKILL.md"), "# project rule")
+  const output = execFileSync("node", [SCRIPT, "suggest", "app/db/schema.sql"], { cwd: r.root, encoding: "utf8" })
+  assert.match(output, /\.agents\/skills\/bar\/SKILL\.md/)
+})
+
+test("skill routing: mapped edits proceed and advice appears once per skill", () => {
+  const r = routed()
   assert.equal(r.edit("app/page.tsx"), null)
-  assert.equal(r.edit("app/other.tsx"), null) // asked once per skill, not per file
-  assert.equal(r.edit("lib/a.ts"), null) // unmapped
+  assert.match(r.advice("app/page.tsx"), /vercel-react-best-practices/)
+  assert.equal(r.advice("app/other.tsx"), null)
+  assert.equal(r.advice("lib/a.ts"), null)
 })
 
-test("skill routing: a Skill call, plain or plugin-qualified, satisfies it; a near name does not", () => {
-  const r = routed()
-  assert.equal(r.skill("xbar"), null)
-  assert.match(reason(r.edit("app/db/schema.sql")), /`bar`/)
-  const q = routed()
-  q.skill("vercel:vercel-react-best-practices")
-  assert.equal(q.edit("app/page.tsx"), null)
-})
-
-test("skill routing: a subagent is asked on its own", () => {
-  const r = routed()
-  r.skill("vercel-react-best-practices")
-  assert.equal(r.edit("app/page.tsx"), null)
-  assert.equal(r.edit("app/page.tsx", "a1")?.decision, "deny")
-  r.skill("vercel-react-best-practices", "a2")
-  assert.equal(r.edit("app/page.tsx", "a2"), null)
-})
-
-test("skill routing: only missing skills are named, protect wins, a new file is routed, no key changes nothing", () => {
-  const r = routed()
-  r.skill("bar")
-  const g = reason(r.edit("app/db/x.tsx")) // matches both globs; bar is loaded
-  assert.match(g, /vercel-react-best-practices/)
-  assert.doesNotMatch(g, /`bar`/)
-  const p = routed({ protect: [{ glob: "app/vendor/**", reason: "vendored" }] })
-  assert.match(reason(p.edit("app/vendor/a.tsx")), /protected: vendored/)
-  assert.equal(routed().write("app/new.tsx")?.decision, "deny")
-  const none = repo({})
-  assert.equal(guard({ tool_name: "Edit", tool_input: { file_path: join(none, "app/page.tsx") }, cwd: none, session_id: "skills-none" }), null)
-})
-
-test("R1-1: a plugin-qualified name in sdlc.json is satisfied by the same Skill call", () => {
+test("skill routing: qualified skill calls suppress only the matching provider", () => {
   const r = routed({ skills: [{ glob: "app/**", skill: "vercel:react-best-practices" }] })
-  r.skill("vercel:react-best-practices")
-  assert.equal(r.edit("app/page.tsx"), null)
+  r.skill("other:react-best-practices")
+  assert.match(r.advice("app/page.tsx"), /vercel:react-best-practices/)
+  const q = routed({ skills: [{ glob: "app/**", skill: "vercel:react-best-practices" }] })
+  q.skill("vercel:react-best-practices")
+  assert.equal(q.advice("app/page.tsx"), null)
 })
 
-test("R1-2: a repo without sdlc.json gets no seen file from Skill or MCP calls", () => {
-  const dir = mkdtempSync(join(tmpdir(), "sdlc-none-"))
-  const session = `skills-none-${process.pid}-${Date.now()}`
-  guard({ tool_name: "Skill", tool_input: { skill: "bar" }, cwd: dir, session_id: session })
-  guard({ tool_name: "mcp__x__y", tool_input: {}, cwd: dir, session_id: session })
-  assert.equal(existsSync(join(tmpdir(), `sdlc-seen-${session}.json`)), false)
-})
-
-test("skill routing: a skill loaded in one session does not open the gate in another", () => {
+test("skill routing: independent agents and sessions get their own advice", () => {
   const r = routed()
   r.skill("vercel-react-best-practices")
-  assert.equal(r.edit("app/page.tsx"), null) // loaded here: passes
-  const other = guard({ tool_name: "Edit", tool_input: { file_path: join(r.root, "app/page.tsx"), old_string: "a", new_string: "b" }, cwd: r.root, session_id: `skills-other-${process.pid}-${Date.now()}` })
-  assert.match(JSON.stringify(other), /vercel-react-best-practices/)
+  assert.equal(r.advice("app/page.tsx"), null)
+  assert.match(r.advice("app/page.tsx", "a1"), /vercel-react-best-practices/)
+  assert.equal(r.advice("app/page.tsx", "a1"), null)
+  assert.match(r.advice("app/page.tsx", undefined, "other-unique-session"), /vercel-react-best-practices/)
 })
 
+test("skill routing: a protected write still blocks and disabled hints stay silent", () => {
+  const r = routed({ protect: [{ glob: "app/vendor/**", reason: "vendored" }] })
+  assert.match(reason(r.edit("app/vendor/a.tsx")), /protected: vendored/)
+  writeFileSync(join(r.root, ".claude/settings.local.json"), JSON.stringify({ skillOverrides: { "vercel-react-best-practices": "off" } }))
+  assert.equal(r.edit("app/page.tsx"), null)
+  assert.equal(r.advice("app/page.tsx"), null)
+})
+
+test("skill routing: disabling one qualified provider leaves a different provider available", () => {
+  const r = routed({ skills: [
+    { glob: "app/**", skill: "one:review" },
+    { glob: "app/**", skill: "two:review" },
+  ] })
+  writeFileSync(join(r.root, ".claude/settings.local.json"), JSON.stringify({ skillOverrides: { "one:review": "off" } }))
+  const advice = r.advice("app/page.tsx")
+  assert.doesNotMatch(advice, /one:review/)
+  assert.match(advice, /two:review/)
+})
+
+test("skill routing: unmapped repos get no state from skill calls", () => {
+  const dir = mkdtempSync(join(tmpdir(), "sdlc-none-"))
+  const before = readdirSync(tmpdir()).filter((name) => name.startsWith("sdlc-seen-")).sort()
+  guard({ tool_name: "Skill", tool_input: { skill: "bar" }, cwd: dir, session_id: "no-project-skill" })
+  guard({ tool_name: "mcp__x__y", tool_input: {}, cwd: dir, session_id: "no-project-skill" })
+  assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith("sdlc-seen-")).sort(), before)
+})

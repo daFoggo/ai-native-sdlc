@@ -28,3 +28,8 @@ Hand-written task rows live in the user's sheet; this file holds what the agent 
 - **P12 (2026-11-30, 0.5.10)** WattPrint privacy requested one round to save time. SOA used a second
   scoped round to confirm two fixes. The task handoff now states the review budget, the rounds used and
   the outcome of each check so a temporary package is optional for reading the result.
+
+- **P13 (2026-11-30, 0.5.11)** Expo's local pilot runs format checking at Stop (2.1 s measured)
+  and the full verify at handoff (45.4 s with 505 tests passed). Hook checks have a 15-second command
+  budget per edit. Launch failures get one verified Bash fallback, and timeouts or missing commands
+  give a pending result. The shared-server load from P4 has not been retested.

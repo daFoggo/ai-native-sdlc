@@ -26,14 +26,15 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 |---|---|---|
 | **Safety** (damage that is hard to undo) | secrets, `protect`, `denyBash`, fix-mode tests | Always block, in every permission mode |
 | **Human gate** | `approve` | Ask through the host's prompt; silent when the user chose `bypassPermissions` |
-| **Nudge** (process, not safety) | skill gate, verify on Stop, rule cards | At most once per skill per agent / three blocks per user turn; then pass with a warning. A nudge the agent cannot satisfy (a skill turned off) never fires |
+| **Skill guidance** | path suggestions and rule cards | Writing proceeds. Suggestions appear once per repo, skill and agent. Disabled skills are omitted. |
+| **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending. |
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
 
 ## 3. Token budget
 
 - **Silent when healthy.** Hooks print nothing on pass; `start` adds config problems only when there are some.
-- **Once, then remembered.** Seen keys per session (`sdlc-seen-<session>.json`) for skills and rule cards.
+- **Once, then remembered.** Atomic temp markers for each session and advice or rule key avoid concurrent rewrites.
 - **Pay for a file once.** The review package lists artifacts and huge files by path, inlines only the diff at 5
   lines of context; R2/R3 package only the fix (`--since`).
 - **Cheapest model that does not miss.** Lane M R1 and scoped rounds on sonnet; never haiku for review.

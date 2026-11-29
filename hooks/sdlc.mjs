@@ -25,6 +25,7 @@ import { configDir, loadConfig, matchingRules } from "../skills/sdlc/scripts/rev
 // Paths in messages, globs and git commands use "/" on every OS (Windows' relative() gives "\").
 const posixRelative = (from, to) => relative(from, to).replaceAll("\\", "/")
 
+const CHECK_BUDGET_MS = 15000 // Shared by all file checks from one edit or bulk tool call.
 const VERIFY_BUDGET = 540 // seconds for all repos together: the Stop hook is killed at 600 (hooks/claude-codex.json)
 const MAX_BLOCKS = 3 // Stop blocks per session and repo before verify only warns: the review-loop cap.
 
@@ -60,21 +61,43 @@ const touchedFile = (session, root) => join(tmpdir(), `sdlc-touched-${session}-$
 export const markTouched = (session, root) => writeFileSync(touchedFile(session, root), "")
 const readState = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {})
 
-function env(config) {
-  const extra = (config.pathPrepend ?? []).map((p) => p.replace(/^~(?=\/|$)/, homedir()))
-  // Prefer Git Bash over the System32 WSL launcher for native Windows commands.
-  if (process.platform === "win32") {
-    for (const git of [process.env.ProgramFiles, process.env["ProgramFiles(x86)"], process.env.LOCALAPPDATA && join(process.env.LOCALAPPDATA, "Programs")]) {
-      if (git && existsSync(join(git, "Git", "bin", "bash.exe"))) extra.push(join(git, "Git", "bin"))
-    }
-  }
-  return { ...process.env, PATH: [...extra, process.env.PATH].filter(Boolean).join(delimiter) }
+function gitBashDirs() {
+  if (process.platform !== "win32") return []
+  const { ProgramFiles, LOCALAPPDATA } = process.env
+  return [ProgramFiles, process.env["ProgramFiles(x86)"], LOCALAPPDATA && join(LOCALAPPDATA, "Programs")]
+    .filter(Boolean).map((dir) => join(dir, "Git", "bin"))
+    .filter((dir) => existsSync(join(dir, "bash.exe")))
 }
 
-function run(cmd, cwd, config, timeoutSec = 120) {
-  const r = spawnSync("bash", ["-c", cmd], { cwd, env: env(config), encoding: "utf8", timeout: timeoutSec * 1000 })
-  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`.trim()
-  return { ok: r.status === 0, timedOut: r.error?.code === "ETIMEDOUT", out: r.error ? `${out}\n${r.error.message}` : out }
+function env(config) {
+  const extra = (config.pathPrepend ?? []).map((p) => p.replace(/^~(?=\/|$)/, homedir()))
+  return { ...process.env, PATH: [...extra, ...gitBashDirs(), process.env.PATH].filter(Boolean).join(delimiter) }
+}
+
+function launchFailed(cwd, r) {
+  return existsSync(cwd) && !r.pid && ["ENOENT", "EACCES", "ENOEXEC", "UNKNOWN"].includes(r.error?.code)
+}
+
+function run(cmd, cwd, config, timeoutMs) {
+  const deadline = Date.now() + timeoutMs
+  const options = { cwd, env: env(config), encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" }
+  let r = spawnSync("bash", ["-c", cmd], options)
+  if (launchFailed(cwd, r)) {
+    const candidates = process.platform === "win32" ? gitBashDirs().map((dir) => join(dir, "bash.exe")) : ["/bin/bash"]
+    const alternate = candidates.find(existsSync)
+    const remaining = deadline - Date.now()
+    if (alternate && remaining > 0) r = spawnSync(alternate, ["-c", cmd], { ...options, timeout: remaining })
+  }
+  const out = [r.stdout, r.stderr, r.error?.message].filter(Boolean).join("\n").trim()
+  if (r.status === 0) return { ok: true, pending: null, out }
+  let pending = null
+  if (r.error?.code === "ETIMEDOUT") pending = "command timed out"
+  else if (r.error) pending = "runner could not complete the command"
+  else if (process.platform === "win32" && !r.stdout && /WSL .*CreateProcessCommon:.*execvpe\(\/bin\/bash\) failed/.test(r.stderr ?? ""))
+    pending = "WSL could not launch Bash"
+  else if (r.status === 127 && /(?:^|\n)(?:[^\n]*[/\\])?bash(?:\.exe)?: line \d+: [^\n]+: command not found(?:\r?\n|$)/.test(r.stderr ?? ""))
+    pending = "check command not found"
+  return { ok: false, pending, out }
 }
 
 const tail = (text, n = 30) => text.split("\n").slice(-n).join("\n")
@@ -195,7 +218,9 @@ export function runnable(command) {
 /** {decision: "deny" | "ask" | "allow", reason, updatedInput?} or null. */
 export function guard(input) {
   const e = normalize(input)
-  if (e.tool === "Skill" && rootsFor(e.cwd).length) seenOnce(e.session, `skill:${e.agent}:${bareSkill(e.ti.skill)}`)
+  if (e.tool === "Skill" && typeof e.ti.skill === "string" && rootsFor(e.cwd).length) {
+    for (const name of new Set([e.ti.skill, bareSkill(e.ti.skill)])) seenOnce(e.session, `skill:${e.agent}:${name}`)
+  }
   if (e.tool === "Skill" || e.tool === "Agent" || e.tool === "Task") return guardDispatch(e)
   if (e.shell) {
     // From a multi-repo parent folder the command may `cd` into any child repo: apply all of theirs.
@@ -229,18 +254,16 @@ export function guard(input) {
     const gate = (config.approve ?? []).find((a) => a.glob && matches(rel, a.glob))
     if (gate) return { decision: "ask", reason: `Needs approval (sdlc.json): ${gate.reason}` }
   }
-  return skillGate(e)
+  return null
 }
 
-/** Last, so a real block above is never hidden behind it: the first edit of a file that sdlc.json maps to a skill
- *  this agent has not loaded is refused once per skill, so the refusal is a nudge that can never wedge a session. */
 const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
 // The one reader of `skills`: a malformed entry is dropped (start reports the shape), never thrown in a hook.
 const isGlob = (g) => typeof g === "string" || (Array.isArray(g) && g.length > 0 && g.every((x) => typeof x === "string"))
 const skillMap = (c) => (Array.isArray(c.skills) ? c.skills.filter((s) => isGlob(s?.glob) && typeof s?.skill === "string") : [])
 
 /** Skills a Claude Code settings layer turns off (`skillOverrides: { name: "off" }`), later layers winning: a
- *  mapping to one can never be satisfied, so the guard skips it and `start` reports it.
+ *  mapping to one can never be satisfied, so suggestions omit it and `start` reports it.
  *  shortcut: reads the repo's and the user's settings only, not a parent folder's; add it if a multi-repo folder sets them. */
 export function skillsOff(root, home = homedir()) {
   const off = new Set()
@@ -251,47 +274,60 @@ export function skillsOff(root, home = homedir()) {
     } catch {
       continue // missing or broken: the host reports its own settings
     }
-    for (const [k, v] of Object.entries(o ?? {})) v === "off" ? off.add(bareSkill(k)) : off.delete(bareSkill(k))
+    for (const [k, v] of Object.entries(o ?? {})) v === "off" ? off.add(k) : off.delete(k)
   }
   return off
 }
 
-function skillGate(e) {
-  if (!e.files.length) return null
-  const seen = seenKeys(e.session)
-  for (const abs of e.files) {
+/** Path matches suggest skills. The agent decides which apply to the task. */
+function skillAdvice(files, { session, agent } = {}) {
+  const repos = new Map()
+  const suggestions = []
+  for (const abs of files) {
     const root = findRoot(dirname(abs))
     if (!root) continue
+    if (!repos.has(root)) {
+      const mappings = skillMap(loadConfig(root))
+      repos.set(root, { mappings, off: mappings.length ? skillsOff(root) : new Set(), named: new Set() })
+    }
+    const { mappings, off, named } = repos.get(root)
     const rel = posixRelative(root, abs)
-    const mapped = [...new Set(skillMap(loadConfig(root)).filter((s) => matches(rel, s.glob)).map((s) => bareSkill(s.skill)))]
-    const off = mapped.length ? skillsOff(root) : new Set()
-    const missing = mapped.filter(
-      (n) => !off.has(n) && !seen.includes(`skill:${e.agent}:${n}`) && !seenOnce(e.session, `skill-asked:${e.agent}:${n}`),
-    )
-    if (missing.length)
-      return {
-        decision: "deny",
-        reason: `sdlc.json maps ${rel} to skills not loaded yet: ${missing.map((n) => `\`${n}\``).join(", ")}. Invoke them, then retry this edit. If one does not apply or is not installed, say why in one line and retry: the next edit passes.`,
-      }
+    const matchesForFile = []
+    for (const { glob, skill } of mappings) {
+      const name = bareSkill(skill)
+      if (!name || off.has(skill) || off.has(name) || named.has(skill) || !matches(rel, glob)) continue
+      named.add(skill)
+      if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) ||
+        seenOnce(session, `skill-suggested:${agent}:${root}:${skill}`))) continue
+      const local = /^[a-z0-9_-]+$/i.test(skill)
+        ? [`.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((file) => existsSync(join(root, file)))
+        : null
+      matchesForFile.push(local ? `\`${skill}\` (\`${local}\`)` : `\`${skill}\``)
+    }
+    if (matchesForFile.length) suggestions.push(`- \`${rel}\` (${root}): ${matchesForFile.join(", ")}`)
   }
-  return null
+  return suggestions.length
+    ? `Skill suggestions from sdlc.json. Use those relevant to the task and proceed with repo guidance if a skill is unavailable:\n${suggestions.join("\n")}`
+    : null
 }
 
 // ---- check -----------------------------------------------------------------------------------
 
-const seenFile = (session) => join(tmpdir(), `sdlc-seen-${session}.json`)
-const seenKeys = (session) => (existsSync(seenFile(session)) ? JSON.parse(readFileSync(seenFile(session), "utf8")) : [])
+const seenFile = (session, key) =>
+  join(tmpdir(), `sdlc-seen-${createHash("sha256").update(JSON.stringify([session, key])).digest("hex")}`)
 
 function seenOnce(session, key) {
-  const f = seenFile(session)
-  const seen = seenKeys(session)
-  if (seen.includes(key)) return true
-  writeFileSync(f, JSON.stringify([...seen, key]))
-  return false
+  try {
+    writeFileSync(seenFile(session, key), "", { flag: "wx" })
+    return false
+  } catch (error) {
+    // A problem recording an optional hint must not interrupt verification.
+    return error.code === "EEXIST"
+  }
 }
 
 /** Checks one existing file. `rules`: also return the rule cards it needs that this session has not seen. */
-export function checkFile(abs, { rules = false, session = "nosession" } = {}) {
+export function checkFile(abs, { rules = false, session = "nosession", deadline = Date.now() + CHECK_BUDGET_MS } = {}) {
   if (!existsSync(abs)) return null
   const root = findRoot(dirname(abs))
   if (!root) return null
@@ -304,12 +340,17 @@ export function checkFile(abs, { rules = false, session = "nosession" } = {}) {
     if (cards.length) out.push(`Project rules for ${rel}:\n${cards.map((r) => r.text).join("\n\n")}`)
   }
   const failures = []
+  const pending = []
   for (const c of config.check ?? []) {
     if (!matches(rel, c.glob)) continue
     const cwd = join(root, c.cwd ?? ".")
-    const r = run(c.run.replaceAll("{file}", quote(relative(cwd, abs))), cwd, config, c.timeout ?? 60)
-    if (!r.ok) failures.push(`$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}`)
+    const command = c.run.replaceAll("{file}", quote(posixRelative(cwd, abs)))
+    const timeout = Math.min((c.timeout ?? 15) * 1000, deadline - Date.now())
+    const r = timeout > 0 ? run(command, cwd, config, timeout) : { pending: "edit check budget exhausted" }
+    if (r.pending) pending.push(`$ ${command} (in ${cwd}): ${r.pending}${r.out ? "\n" + tail(r.out) : ""}`)
+    else if (!r.ok) failures.push(`$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}`)
   }
+  if (pending.length) out.push(`Project check pending on ${rel}. Continue independent work and run the pending check before handing off:\n${pending.join("\n\n")}`)
   const secret = config.secrets !== false && !gitIgnored(root, abs) && findSecret(readFileSync(abs, "utf8"))
   if (secret) failures.push(`${rel} contains ${secret}. Remove it and read it from the environment instead.`)
   if (failures.length) out.push(`Project check failed on ${rel}. Fix it before moving on:\n${failures.join("\n\n")}`)
@@ -318,7 +359,10 @@ export function checkFile(abs, { rules = false, session = "nosession" } = {}) {
 
 export function check(input, { rules = false } = {}) {
   const e = normalize(input)
-  const msgs = e.files.map((f) => checkFile(f, { rules, session: e.session })).filter(Boolean)
+  const deadline = Date.now() + CHECK_BUDGET_MS
+  const msgs = e.files.map((f) => checkFile(f, { rules, session: e.session, deadline })).filter(Boolean)
+  const advice = skillAdvice(e.files.filter(existsSync), e)
+  if (advice) msgs.push(advice)
   return msgs.length ? msgs.join("\n\n") : null
 }
 
@@ -372,6 +416,8 @@ export function changedSince(root, since) {
 export function bashCheck(input, mark, { rules = false } = {}) {
   const e = normalize(input)
   const msgs = []
+  const changedFiles = []
+  const deadline = Date.now() + CHECK_BUDGET_MS
   for (const root of shellRoots(e.cwd, e.command)) {
     let changed
     try {
@@ -398,7 +444,9 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     const config = loadConfig(root)
     // Protect and fix mode look at every path; a guard cannot see inside a shell command, so this is after the fact.
     const unchanged = (f) => mark.hashes?.[f] !== undefined && existsSync(f) && sha(f) === mark.hashes[f]
-    const changedRels = touched.filter((f) => !unchanged(f)).map((f) => posixRelative(root, f))
+    const changedPaths = touched.filter((f) => !unchanged(f))
+    const changedRels = changedPaths.map((f) => posixRelative(root, f))
+    changedFiles.push(...changedPaths.filter((f) => existsSync(f)))
     for (const rel of changedRels) {
       // `via`: the command the repo sanctions for writing there (a vendored set's own update script).
       const p = (config.protect ?? []).find((x) => matches(rel, x.glob) && !(x.via && e.command && new RegExp(x.via).test(e.command)))
@@ -411,10 +459,12 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     }
     if (written.length > MAX_BASH_FILES) continue // linting this many is verify's job
     for (const f of written) {
-      const m = checkFile(f, { rules, session: e.session })
+      const m = checkFile(f, { rules, session: e.session, deadline })
       if (m) msgs.push(m)
     }
   }
+  const advice = skillAdvice(changedFiles, e)
+  if (advice) msgs.push(advice)
   return msgs.length ? msgs.join("\n\n") : null
 }
 
@@ -481,7 +531,9 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
   const deadline = Date.now() + VERIFY_BUDGET * 1000
   for (const root of rootsFor(projectDir(input))) {
     const config = loadConfig(root)
-    if (!config.verify) continue
+    if (typeof config.verify !== "string" || !config.verify.trim()) continue
+    const quick = typeof config.verifyFast === "string" && config.verifyFast.trim()
+    const command = quick ? config.verifyFast : config.verify
     const s = (state[root] ??= { blocks: 0, base: headOf(root) })
     // The cap is per user turn: a Stop the host marks as not hook-driven starts a new one. Hosts that send no flag
     // keep one cap per session, so a missing field can never make the block loop endless.
@@ -489,38 +541,45 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
     // A repo this session never changed is not this turn's to verify (start marks the repos it tracks; a host
     // without a start hook keeps verifying every changed repo). Cleared first, so edits during verify count again.
     const mark = touchedFile(session, root)
-    if (s.tracked && !existsSync(mark)) continue
+    const touched = !s.tracked || existsSync(mark)
+    if (!touched && !s.pending) continue
     rmSync(mark, { force: true })
-    let fp
+    let tree
     try {
-      fp = fingerprint(root, s.base, config)
+      tree = fingerprint(root, s.base, config)
     } catch {
       continue // not a git repo
     }
-    if (!fp || fp === s.green || fp === s.timedOut) continue
+    if (!tree || (!touched && tree !== s.pending.tree)) { s.pending = null; continue }
+    const fp = createHash("sha256").update(JSON.stringify([tree, command, config.verify, config.verifyTimeout, env(config).PATH])).digest("hex")
+    if (fp === s.green) { s.pending = null; continue }
+    if (fp === s.pending?.fp) continue
     if (fp === s.failed) {
       // Said once per failing tree, so a host that can only "continue" (Antigravity) does not loop.
       if (s.warned !== fp) {
-        warn.push(`verify still fails in ${root} on the same tree it failed on before (\`${config.verify}\`). Fix it, or tell the user why it is left failing.`)
+        warn.push(`verify still fails in ${root} on the same tree it failed on before (\`${command}\`). Fix it, or tell the user why it is left failing.`)
         s.warned = fp
       }
       continue
     }
     const left = Math.floor((deadline - Date.now()) / 1000)
-    const limit = Math.min(config.verifyTimeout ?? VERIFY_BUDGET, left)
-    if (left < 10) {
-      warn.push(`verify skipped in ${root}: the Stop hook's time ran out on other repos. Run \`${config.verify}\` there before saying done.`)
+    const limit = Math.min(config.verifyTimeout ?? VERIFY_BUDGET, quick ? CHECK_BUDGET_MS / 1000 : VERIFY_BUDGET, left)
+    if (left < 1) {
+      s.pending = { tree }
+      warn.push(`verify pending in ${root}: the Stop hook's time ran out on other repos. Run \`${command}\` before handing off.`)
       continue
     }
-    const r = run(config.verify, root, config, limit)
-    if (r.ok) Object.assign(s, { green: fp, failed: null, blocks: 0 })
-    else if (r.timedOut) {
-      // Too slow is not a failure: blocking would stall every turn on the clock, not on a defect.
-      s.timedOut = fp
-      warn.push(`verify did not finish in ${limit}s in ${root} (\`${config.verify}\`); not blocking. Run it yourself before saying done, and make it faster (CI-only steps out of verify) or raise verifyTimeout in sdlc.json.`)
+    const r = run(command, root, config, limit * 1000)
+    if (r.ok) {
+      Object.assign(s, { green: fp, failed: null, pending: null, blocks: 0 })
+      if (quick) warn.push(`quick verify passed in ${root}. Full verification at handoff: \`${config.verify}\`.`)
+    } else if (r.pending) {
+      s.pending = { fp, tree }
+      const reason = r.pending === "command timed out" ? `did not finish in ${limit}s` : r.pending
+      warn.push(`verify pending in ${root}: ${reason}. Run \`${command}\` before handing off.\n${tail(r.out, 40)}`)
     } else {
-      Object.assign(s, { failed: fp, blocks: s.blocks + 1 })
-      const msg = `verify failed in ${root}: \`${config.verify}\`\n${tail(r.out, 40)}`
+      Object.assign(s, { failed: fp, pending: null, blocks: s.blocks + 1 })
+      const msg = `verify failed in ${root}: \`${command}\`\n${tail(r.out, 40)}`
       if (s.blocks <= MAX_BLOCKS) block.push(msg)
       else if (s.warned !== fp) {
         warn.push(`verify still fails after ${MAX_BLOCKS} blocks; not blocking again.\n${msg}`)
@@ -535,7 +594,7 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 // ---- start -----------------------------------------------------------------------------------
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
-const CONFIG_KEYS = new Set(["verify", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
+const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
   "providers", "models", "skills", "map", "artifacts", "debt", "pathPrepend", "secrets"])
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
@@ -550,13 +609,15 @@ export function configProblems(root, c, home = homedir()) {
     const dir = dirname(resolve(root, c[k]))
     if (posixRelative(root, dir).startsWith("..") && !existsSync(dir)) out.push(`${k}: folder ${posixRelative(root, dir)} does not exist`)
   }
+  if (c.verifyFast !== undefined && (typeof c.verifyFast !== "string" || !c.verifyFast.trim() || typeof c.verify !== "string" || !c.verify.trim()))
+    out.push("verifyFast: set a non-empty quick command and keep verify for the full handoff check")
   if (typeof c.map === "string" && !existsSync(join(root, c.map, "map.json")))
     out.push(`map: ${posixRelative(root, join(root, c.map, "map.json"))} does not exist (reviews list no flows)`)
   if (c.skills !== undefined && skillMap(c).length !== (Array.isArray(c.skills) ? c.skills.length : -1))
     out.push("skills: must be a list of { glob: string or list of strings, skill: string }; the malformed entries are ignored")
   const off = skillsOff(root, home)
-  for (const n of new Set(skillMap(c).map((s) => bareSkill(s.skill))))
-    if (off.has(n)) out.push(`skills: ${n} is mapped but turned off in settings (skillOverrides); the guard skips it`)
+  for (const n of new Set(skillMap(c).map((s) => s.skill)))
+    if (off.has(n) || off.has(bareSkill(n))) out.push(`skills: ${n} is mapped but turned off in settings (skillOverrides); suggestions omit it`)
   return out
 }
 
@@ -675,6 +736,11 @@ function emit(res) {
 
 function main() {
   const [mode, arg] = process.argv.slice(2)
+  if (mode === "suggest") {
+    const advice = skillAdvice(process.argv.slice(3).map((file) => resolve(file)))
+    if (advice) console.log(advice)
+    return
+  }
   if (mode === "fix") {
     const root = findRoot(process.cwd())
     if (!root) return console.log("No sdlc.json above this folder.")

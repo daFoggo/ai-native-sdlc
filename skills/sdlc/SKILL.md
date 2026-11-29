@@ -51,6 +51,11 @@ breached metric: write `intent.md` with `Source:` naming it and the evidence, th
 
 ## 2. Build
 
+Select specialist skills by the task and relevant project rules. Once paths are known, consult
+the repo's `skills` mappings or use `node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]`.
+Mappings offer candidates. Load only instructions that help the current task, including read-only
+investigations, and use repo docs when a skill is unavailable. Revisit the choice if scope changes.
+
 - Role `build` executes the plan; role `style` (if set) governs how code is written.
 - Tests: write the failing test first for new logic (a branch, parser, money, auth, data write) and for every bug
   fix. Copy, config and styling need none. This policy wins over any provider that says otherwise.
@@ -65,6 +70,12 @@ breached metric: write `intent.md` with `Source:` naming it and the evidence, th
   says who approves. Never weaken a check, a lint rule or a test to get green; a real exception gets an inline waiver
   that cites the doc that allows it.
 - A deliberate shortcut gets a `shortcut: <limit>, <when to upgrade>` comment.
+
+After-edit checks share a 15-second budget per tool call. If a hook reports a check as pending,
+continue independent work and resolve the pending check before handoff. Read the effective repo
+config, including `sdlc.local.json`, at kickoff. For code changes in a repo with `verifyFast`, always
+run full `verify` before sending the handoff, even on the first Stop. Record the result or name what
+prevented it from running. A quick pass is evidence for its own checks.
 
 ## 3. The review loop (lanes M and L): at most three reviews
 
