@@ -78,6 +78,9 @@ function launchFailed(cwd, r) {
   return existsSync(cwd) && !r.pid && ["ENOENT", "EACCES", "ENOEXEC", "UNKNOWN"].includes(r.error?.code)
 }
 
+const DEPENDENCY_BUILD = "a dependency could not be built on this machine"
+const MANIFEST = /(^|\/)(pyproject\.toml|uv\.lock|requirements[^/]*\.txt)$/
+
 function run(cmd, cwd, config, timeoutMs) {
   const deadline = Date.now() + timeoutMs
   const options = { cwd, env: env(config), encoding: "utf8", timeout: timeoutMs, killSignal: "SIGKILL" }
@@ -97,6 +100,8 @@ function run(cmd, cwd, config, timeoutMs) {
     pending = "WSL could not launch Bash"
   else if (r.status === 127 && /(?:^|\n)(?:[^\n]*[/\\])?bash(?:\.exe)?: line \d+: [^\n]+: command not found(?:\r?\n|$)/.test(r.stderr ?? ""))
     pending = "check command not found"
+  // uv builds a registry dependency (name==version) from source when this machine has no wheel for it.
+  else if (/Failed to build `[^`\s]+==[^`]+`[\s\S]*The build backend returned an error/.test(r.stderr ?? "")) pending = DEPENDENCY_BUILD
   return { ok: false, pending, out }
 }
 
@@ -494,23 +499,36 @@ const headOf = (root) => {
   }
 }
 
-/** Paths that differ from `base`: uncommitted changes plus commits made since the session started. */
-function changedPaths(root, base, head) {
-  const paths = []
+/** Each dirty path with its size and mtime ("" when deleted). */
+function dirtyPaths(root) {
+  const dirty = {}
   const entries = gitOut(root, "status", "--porcelain=v1", "-z", "-uall").split("\0")
   for (let i = 0; i < entries.length; i++) {
     if (entries[i].length < 4) continue
-    paths.push(entries[i].slice(3))
+    const p = entries[i].slice(3)
+    dirty[p] = ""
+    try {
+      const st = statSync(join(root, p))
+      dirty[p] = `${st.size}:${st.mtimeMs}`
+    } catch {} // deleted, or unreadable (a symlink loop): never a reason to skip the repo
     if (/[RC]/.test(entries[i][0])) i++
   }
+  return dirty
+}
+
+/** Paths that differ from `base` (uncommitted, or committed since the session started), without the ones already dirty
+ *  when the session started (`before`) and untouched since. A path no longer dirty was reverted or deleted: it counts. */
+function changedPaths(root, base, head, before = {}) {
+  const now = dirtyPaths(root)
+  const paths = Object.keys({ ...before, ...now }).filter((p) => now[p] !== before[p])
   if (base && head && base !== head) paths.push(...gitOut(root, "diff", "--name-only", base, head).split("\n").filter(Boolean))
   return paths
 }
 
 /** A hash of the work since `base`, or null when there is nothing to verify (no change, or only docs). */
-function fingerprint(root, base, config) {
+function fingerprint(root, base, config, before) {
   const head = headOf(root)
-  const paths = changedPaths(root, base, head)
+  const paths = changedPaths(root, base, head, before)
   if (!paths.length) return null
   const ignore = config.verifyIgnore ?? ["**/*.md", `${config.artifacts ?? "docs/work"}/**`]
   if (paths.every((p) => matches(p, ignore))) return null // docs-only turn: the full verify waits for code
@@ -560,7 +578,7 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
     rmSync(mark, { force: true })
     let tree
     try {
-      tree = fingerprint(root, s.base, config)
+      tree = fingerprint(root, s.base, config, s.dirty)
     } catch {
       continue // not a git repo
     }
@@ -584,6 +602,8 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
       continue
     }
     const r = run(command, root, config, limit * 1000)
+    // The session may be what broke the build: a changed manifest keeps it a failure.
+    if (r.pending === DEPENDENCY_BUILD && changedPaths(root, s.base, headOf(root), s.dirty).some((p) => MANIFEST.test(p))) r.pending = null
     if (r.ok) {
       Object.assign(s, { green: fp, failed: null, pending: null, blocks: 0 })
       if (quick) warn.push(`quick verify passed in ${root}. Full verification at handoff: \`${config.verify}\`.`)
@@ -643,7 +663,14 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   if (!roots.length) return null
   // Remember where each repo stood, so verify also sees work that gets committed during the session.
   const state = readState(stateFile)
-  for (const r of roots) state[r] = { ...(state[r] ?? { blocks: 0, base: headOf(r) }), tracked: true }
+  const first = (r) => {
+    let dirty
+    try {
+      dirty = dirtyPaths(r)
+    } catch {} // not a git repo
+    return { blocks: 0, base: headOf(r), dirty }
+  }
+  for (const r of roots) state[r] = { ...(state[r] ?? first(r)), tracked: true }
   writeFileSync(stateFile, JSON.stringify(state))
   // The paths are said up front: agents fall back to the skill's defaults when the repo set its own.
   const problems = []

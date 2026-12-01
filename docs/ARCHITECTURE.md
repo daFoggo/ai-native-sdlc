@@ -27,7 +27,7 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 | **Safety** (damage that is hard to undo) | secrets, `protect`, `denyBash`, fix-mode tests | Always block, in every permission mode |
 | **Human gate** | `approve` | Ask through the host's prompt; silent when the user chose `bypassPermissions` |
 | **Skill guidance** | path suggestions and rule cards | Writing proceeds. Suggestions appear once per repo, skill and agent. Disabled skills are omitted. |
-| **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending. |
+| **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending, including a dependency this machine cannot build. Files already dirty at session start do not count. |
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
 

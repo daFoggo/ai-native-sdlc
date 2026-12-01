@@ -712,6 +712,75 @@ test("a pending tracked repo retries on a local runner change but does not check
   assert.deepEqual(verify(input, state), { block: [], warn: [] })
 })
 
+test("a docs-only session in a repo that was already dirty does not run verify", () => {
+  const root = repo({ verify: "test ! -f broken" })
+  gitc(root, "add", "-A"); gitc(root, "commit", "-qm", "init")
+  for (const f of ["old.py", "broken", "gone.py"]) writeFileSync(join(root, f), "before")
+  const session = `d${process.pid}${Date.now()}`
+  const state = stateFile()
+  const stop = () => { markTouched(session, root); return verify({ cwd: root, session_id: session, stop_hook_active: false }, state) }
+  start({ cwd: root, session_id: session }, state)
+  mkdirSync(join(root, "docs", "work"), { recursive: true })
+  writeFileSync(join(root, "docs/work/notes.json"), "1")
+  assert.deepEqual(stop(), { block: [], warn: [] })
+  start({ cwd: root, session_id: session }, state) // compaction or resume: keeps the first record
+  writeFileSync(join(root, "docs/work/notes.json"), "2")
+  assert.deepEqual(stop(), { block: [], warn: [] })
+  writeFileSync(join(root, "old.py"), "edited by the session")
+  assert.equal(stop().block.length, 1)
+  start({ cwd: root, session_id: session }, state) // must not absorb the session's own edit
+  writeFileSync(join(root, "docs/work/notes.json"), "3")
+  assert.equal(stop().block.length, 1)
+})
+
+test("deleting, reverting or committing a file that was already dirty counts as work", () => {
+  const act = {
+    delete: (root) => rmSync(join(root, "gone.py")),
+    revert: (root) => gitc(root, "checkout", "--", "kept.py"),
+    commit: (root) => { gitc(root, "add", "gone.py"); gitc(root, "commit", "-qm", "take it") },
+  }
+  for (const [name, run] of Object.entries(act)) {
+    const root = repo({ verify: "exit 1" })
+    writeFileSync(join(root, "kept.py"), "1")
+    gitc(root, "add", "-A"); gitc(root, "commit", "-qm", "init")
+    writeFileSync(join(root, "kept.py"), "22")
+    writeFileSync(join(root, "gone.py"), "1")
+    const session = `w${process.pid}${name}${Date.now()}`
+    const state = stateFile()
+    start({ cwd: root, session_id: session }, state)
+    run(root)
+    markTouched(session, root)
+    assert.equal(verify({ cwd: root, session_id: session }, state).block.length, 1, name)
+  }
+})
+
+// What uv 0.13.1 printed on Windows without a compiler (shortened in the middle).
+const uvBuildFailure = (pkg) => `error: Failed to build \`${pkg}\`
+  cause: The build backend returned an error
+  cause: Call to \`_pyyaml_pep517.build_wheel\` failed (exit code: 1)
+
+         [stderr]
+         error: Microsoft Visual C++ 14.0 or greater is required.
+
+hint: Build failures usually indicate a problem with the package or the build environment`
+
+test("a dependency that cannot be built is pending, the project's own build failure blocks", () => {
+  const outcome = (pkg, changed) => {
+    const root = repo({ verify: "cat log.txt >&2; exit 1" })
+    writeFileSync(join(root, "log.txt"), uvBuildFailure(pkg))
+    gitc(root, "add", "-A"); gitc(root, "commit", "-qm", "init")
+    mkdirSync(dirname(join(root, changed)), { recursive: true })
+    writeFileSync(join(root, changed), "x")
+    return verify({ cwd: root }, stateFile())
+  }
+  const env = outcome("pyyaml==6.0.3", "a.py")
+  assert.deepEqual(env.block, [])
+  assert.match(env.warn.join(), /verify pending[\s\S]*dependency could not be built[\s\S]*Visual C\+\+/)
+  for (const f of ["pyproject.toml", "services/core/uv.lock", "requirements-dev.txt"])
+    assert.equal(outcome("pyyaml==6.0.3", f).block.length, 1, f)
+  assert.equal(outcome("app @ file:///C:/app", "a.py").block.length, 1)
+})
+
 test("a verify that runs out of time warns instead of blocking the turn", () => {
   const root = repo({ verify: "sleep 30", verifyTimeout: 1 })
   writeFileSync(join(root, "a.ts"), "1")
