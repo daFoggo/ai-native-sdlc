@@ -215,6 +215,19 @@ export function runnable(command) {
   return out
 }
 
+const PREVIEW_DEFAULT_MS = 5000
+const PREVIEW_MAX_MS = 10000
+
+/** Reason for an `approve` gate, enriched with bounded dry-run `preview` output when configured. */
+function approvalReason(gate, root, config, input) {
+  const base = `Needs approval (sdlc.json): ${gate.reason}`
+  if (input.permission_mode === "bypassPermissions" || typeof gate.preview !== "string" || !gate.preview.trim()) return base
+  const timeoutMs = Math.min(typeof gate.timeout === "number" && gate.timeout > 0 ? gate.timeout * 1000 : PREVIEW_DEFAULT_MS, PREVIEW_MAX_MS)
+  const r = run(gate.preview, join(root, gate.cwd ?? "."), config, timeoutMs)
+  if (r.ok) return `${base}\nPreview (\`${gate.preview}\`):${r.out ? `\n${tail(r.out, 20)}` : " (no output)"}`
+  return `${base}\nPreview unavailable (${r.pending ?? "command failed"})${r.out ? `:\n${tail(r.out, 10)}` : ""}`
+}
+
 /** {decision: "deny" | "ask" | "allow", reason, updatedInput?} or null. */
 export function guard(input) {
   const e = normalize(input)
@@ -224,13 +237,14 @@ export function guard(input) {
   if (e.tool === "Skill" || e.tool === "Agent" || e.tool === "Task") return guardDispatch(e)
   if (e.shell) {
     // From a multi-repo parent folder the command may `cd` into any child repo: apply all of theirs.
-    const configs = shellRoots(e.cwd, e.command).map(loadConfig)
-    const run = runnable(e.command)
-    const hit = (list) => list.find((b) => new RegExp(b.pattern).test(run))
-    const ban = hit(configs.flatMap((c) => c.denyBash ?? []))
+    const entries = shellRoots(e.cwd, e.command).map((root) => ({ root, config: loadConfig(root) }))
+    const runCmd = runnable(e.command)
+    const ban = entries.flatMap(({ config }) => config.denyBash ?? []).find((b) => new RegExp(b.pattern).test(runCmd))
     if (ban) return { decision: "deny", reason: `Blocked by sdlc.json: ${ban.reason}` }
-    const gate = hit(configs.flatMap((c) => (c.approve ?? []).filter((a) => a.pattern)))
-    if (gate) return { decision: "ask", reason: `Needs approval (sdlc.json): ${gate.reason}` }
+    for (const { root, config } of entries) {
+      const gate = (config.approve ?? []).find((a) => a.pattern && new RegExp(a.pattern).test(runCmd))
+      if (gate) return { decision: "ask", reason: approvalReason(gate, root, config, input) }
+    }
     return null
   }
   for (const abs of e.files) {
@@ -252,7 +266,7 @@ export function guard(input) {
         reason: `This edit would put ${secret} into ${rel}, a tracked file. Read it from the environment or a gitignored file instead.`,
       }
     const gate = (config.approve ?? []).find((a) => a.glob && matches(rel, a.glob))
-    if (gate) return { decision: "ask", reason: `Needs approval (sdlc.json): ${gate.reason}` }
+    if (gate) return { decision: "ask", reason: approvalReason(gate, root, config, input) }
   }
   return null
 }
@@ -615,6 +629,8 @@ export function configProblems(root, c, home = homedir()) {
     out.push(`map: ${posixRelative(root, join(root, c.map, "map.json"))} does not exist (reviews list no flows)`)
   if (c.skills !== undefined && skillMap(c).length !== (Array.isArray(c.skills) ? c.skills.length : -1))
     out.push("skills: must be a list of { glob: string or list of strings, skill: string }; the malformed entries are ignored")
+  if ((c.approve ?? []).some((a) => a?.preview !== undefined && (typeof a.preview !== "string" || !a.preview.trim())))
+    out.push("approve: preview must be a non-empty string")
   const off = skillsOff(root, home)
   for (const n of new Set(skillMap(c).map((s) => s.skill)))
     if (off.has(n) || off.has(bareSkill(n))) out.push(`skills: ${n} is mapped but turned off in settings (skillOverrides); suggestions omit it`)

@@ -114,7 +114,9 @@ configured full Stop gate.
 commands, not the agent's shell. A `protect` entry's optional `via` is a pattern for the shell command allowed to
 write there (the vendored set's update script); a command that rewrites a protected file unchanged is not reported.
 `approve` asks a person through the host's permission prompt; in a session that runs with prompts bypassed
-(`bypassPermissions`) it stays silent, since that user chose not to be asked. `deny`, `protect` and secrets still block.
+(`bypassPermissions`) it stays silent, since that user chose not to be asked. An `approve` entry may also set
+`preview` (a dry-run shell command, plus optional `cwd` and `timeout` in seconds, capped at 10s) to show what the
+command or edit would touch before asking. `deny`, `protect` and secrets still block.
 At session start the hook reports config that can never work (a `debt` or `artifacts` folder that is gone, a `map`
 without map.json, an unknown key, a mapped skill that `skillOverrides` turns off); a healthy config adds nothing.
 Why the hooks are built this way: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).

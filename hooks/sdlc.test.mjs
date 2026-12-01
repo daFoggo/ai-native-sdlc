@@ -327,6 +327,64 @@ test("in bypassPermissions an approve gate yields to the session's mode; a deny 
   assert.equal(JSON.parse(run("rm -rf /", "bypassPermissions")).hookSpecificOutput.permissionDecision, "deny")
 })
 
+test("approve gates with preview append dry-run output for shell and file gates, and run in the owning repo/cwd", () => {
+  const root = repo({
+    approve: [
+      { glob: "db/migrations/**", reason: "migrations need a change ticket", preview: "echo pending-1" },
+      { pattern: "deploy.*prod", reason: "release manager signs off", cwd: "ops", preview: "pwd && echo dry-run-ok" },
+    ],
+  })
+  mkdirSync(join(root, "ops"), { recursive: true })
+  const fileRes = guard(edit(root, "db/migrations/1.sql"))
+  assert.equal(fileRes.decision, "ask")
+  assert.match(fileRes.reason, /^Needs approval \(sdlc\.json\): migrations need a change ticket\nPreview \(`echo pending-1`\):\npending-1$/)
+
+  const shellRes = guard({ tool_name: "Bash", tool_input: { command: "make deploy env=prod" }, cwd: root })
+  assert.equal(shellRes.decision, "ask")
+  assert.match(shellRes.reason, /Preview \(`pwd && echo dry-run-ok`\):/)
+  assert.match(shellRes.reason, /\/ops\ndry-run-ok$/)
+
+  const parent = mkdtempSync(join(tmpdir(), "sdlc-multi-preview-"))
+  const here = join(parent, "here")
+  const there = join(parent, "there")
+  mkdirSync(join(here, ".claude"), { recursive: true })
+  mkdirSync(join(there, ".claude"), { recursive: true })
+  writeFileSync(join(here, ".claude", "sdlc.json"), "{}")
+  writeFileSync(join(there, ".claude", "sdlc.json"), JSON.stringify({ approve: [{ pattern: "deploy.*prod", reason: "there only", preview: "pwd" }] }))
+  const multiRes = guard({ tool_name: "Bash", tool_input: { command: "cd ../there && make deploy env=prod" }, cwd: here })
+  assert.equal(multiRes.decision, "ask")
+  assert.match(multiRes.reason, /\/there$/)
+})
+
+test("approve preview failures and timeouts never throw or downgrade ask, and bypassPermissions skips running preview", () => {
+  const marker = join(tmpdir(), `sdlc-preview-bypass-${process.pid}`)
+  const root = repo({
+    approve: [
+      { pattern: "fail-preview", reason: "check fail", preview: "echo boom >&2; exit 1" },
+      { pattern: "slow-preview", reason: "check timeout", preview: "sleep 3", timeout: 1 },
+      { pattern: "bypass-preview", reason: "check bypass", preview: `touch "${marker.replaceAll("\\", "/")}" && echo ran` },
+    ],
+  })
+  const failRes = guard({ tool_name: "Bash", tool_input: { command: "fail-preview" }, cwd: root })
+  assert.equal(failRes.decision, "ask")
+  assert.match(failRes.reason, /Needs approval \(sdlc\.json\): check fail\nPreview unavailable \(command failed\):\nboom/)
+
+  const slowRes = guard({ tool_name: "Bash", tool_input: { command: "slow-preview" }, cwd: root })
+  assert.equal(slowRes.decision, "ask")
+  assert.match(slowRes.reason, /Needs approval \(sdlc\.json\): check timeout\nPreview unavailable \(command timed out\)/)
+
+  const bypassRes = guard({ tool_name: "Bash", tool_input: { command: "bypass-preview" }, cwd: root, permission_mode: "bypassPermissions" })
+  assert.deepEqual(bypassRes, { decision: "ask", reason: "Needs approval (sdlc.json): check bypass" })
+  assert.equal(existsSync(marker), false)
+})
+
+test("configProblems flags blank or non-string approve[].preview and accepts a valid preview", () => {
+  const root = repo({})
+  assert.deepEqual(configProblems(root, { approve: [{ pattern: "x", reason: "r", preview: "echo ok" }] }), [])
+  assert.match(configProblems(root, { approve: [{ pattern: "x", reason: "r", preview: "   " }] }).join("\n"), /approve: preview must be a non-empty string/)
+  assert.match(configProblems(root, { approve: [{ pattern: "x", reason: "r", preview: 123 }] }).join("\n"), /approve: preview must be a non-empty string/)
+})
+
 test("hosts without path-scoped rules get each matching rule card once per session", () => {
   const root = repo({})
   mkdirSync(join(root, ".claude", "rules"), { recursive: true })
