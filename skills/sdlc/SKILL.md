@@ -60,6 +60,7 @@ investigations, and use repo docs when a skill is unavailable. Revisit the choic
 - Tests: write the failing test first for new logic (a branch, parser, money, auth, data write) and for every bug
   fix. Copy, config and styling need none. This policy wins over any provider that says otherwise. Test behavior
   that can break: no test for a constant, a pass-through, or one that restates the implementation line by line.
+  Test through the public interface, and prefer the real object, then a fake, over a mock.
 - Bug fix: first read the real input that triggers it (the request, the stored row, the log line, the screen) and
   build the failing test from that exact shape, not from a shape you assumed; a test on invented data passes while
   the bug stays. Write the failing test and see it fail for the expected reason, then run

@@ -26,7 +26,8 @@ break code it does not touch; when a signature or behavior changes, grep the cal
    A bug fix's test must use the shape the real data has (the bug report, the code that produces that data, a
    stored sample): a test on a shape the producer never emits proves nothing.
 5. **Scale and speed** at the load the repo states (README, deploy config); say which load you assumed.
-6. **Lean**: code that should not exist: dead code, unused options, a helper the repo already has (name its path).
+6. **Lean**: code that should not exist: dead code, unused options, a helper the repo already has (name its path), a
+   test that restates the implementation or asserts on internals or mock calls where the visible result could be checked.
 
 Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.
 Re-read the lines before you report. No style taste, no "consider", nothing a linter or the formatter owns.

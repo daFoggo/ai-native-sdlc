@@ -49,6 +49,13 @@ one runs for dozens of turns.
      subset here (the Stop hook gives all repos nine minutes together and only warns when they run out). A CI step left out
      (too slow, needs services) is named in CLAUDE.md or AGENTS.md as run by CI only. A failure the agent only
      meets in CI is a missing step here.
+   - `verifyFast`, when the test suite is too slow for every Stop: first time the suite and list its slowest
+     tests (the runner's duration report); a test that sleeps, does I/O or starts a service is the usual cost. Then
+     run only the tests the working tree affects, with the runner's own option (Vitest `vitest run --changed`, Jest
+     `jest --onlyChanged`, Nx `nx affected -t test`), plus the fast lint and type steps. The Stop hook gives it 15
+     seconds per repo: time it on a change to a core module, and if it does not fit, keep only what does (lint and
+     types, or the affected tests) and leave the rest to `verify`. Full `verify` still runs at
+     handoff and CI runs everything, which covers a test the import graph does not link to the change.
    - `artifacts` and `debt`: where this repo already keeps plans or specs and its debt or TODO list (look in docs/
      and the history). Ask only when it has none, then use the defaults (`docs/work`, `docs/debt.md`).
    - `check`: per-file checks fast enough to run after every edit (a single-file lint is ~2 s). A formatter's
