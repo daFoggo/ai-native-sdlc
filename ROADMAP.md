@@ -32,7 +32,7 @@ Open work after the first pilot (2026-11-20, wattprint-web). Most important firs
 - [x] Path-scoped rules load in subagents (`integrations.sh rules`).
 - [x] Superpowers' subagent-driven mode allows five fix rounds per task; the cap of three was only an instruction in
       the `sdlc` skill (0.4.5: the guard hook refuses that skill unless `providers.build` names it).
-- [ ] Run `e-reviewer` with the reviewer on `sonnet` to back lane M's R1 on the mid tier with numbers.
+- [x] ~~Run `e-reviewer` with the reviewer on `sonnet`~~ dropped in 0.5.18: every review round runs on opus (owner's rule).
 - [x] Providers tested with superpowers 7.0.2 and hallmark 2.0.0 installed (`integrations.sh`). Found and fixed: lane M
       skipped review as "too small", and installed providers were never invoked (0.2.0).
 - [ ] In `claude -p`, the reviewer runs in the background and the session ends before its findings arrive; interactive

@@ -86,14 +86,11 @@ R1 and up to two scoped follow-ups for open findings. The owner can set a lower 
 run R1, verify the fixes, and name any Must-fix or Should-fix items whose independent recheck was cut.
 An open Must-fix at the cap stays open for the owner, even if other checks pass.
 
-The reviewer (role `review`) is always a fresh context. Its model follows the reasoning the round needs:
-- R1 on lane L (several modules, `riskyPaths`): the most capable model. On Claude Code pass `model: opus`.
-- R1 on lane M, and scoped R2/R3 (checking named findings): a mid-tier model. On Claude Code pass `model: sonnet`.
-  Never the cheapest tier; it misses defects.
-The agent's default is `sonnet`: most rounds are lane M or scoped, and a default of `opus` ran 58 of one pilot's
-78 opus reviews only because no `model` was passed. Lane L R1 must pass `opus` itself.
-On Claude Code it is the `sdlc:reviewer` agent. Elsewhere, start a fresh subagent whose instructions are
-[references/reviewer.md](references/reviewer.md), on the model the list above names, told to change nothing;
+The reviewer (role `review`) is always a fresh context on the most capable model, in every lane and round (the
+owner's rule: a missed defect costs more than the review). On Claude Code it is the `sdlc:reviewer` agent, whose
+default is `opus`; the guard rewrites any other `model` passed to it to `opus` unless sdlc.json `models` names one.
+Elsewhere, start a fresh subagent whose instructions are
+[references/reviewer.md](references/reviewer.md), on the host's most capable model, told to change nothing;
 a host with no subagents gets the same file in a new session. Package the change first:
 `node <this skill dir>/scripts/review-package.mjs <base>` prints a file with everything since `<base>` (committed or
 not, new files included) and the rule cards that bind it.
@@ -184,17 +181,18 @@ skill is not installed, do the role inline with the template and say so in one l
 | intent | `superpowers:brainstorming` | ask until the template's fields are concrete |
 | spec | `superpowers:brainstorming` (its design doc, saved as `spec.md`) | fill `templates/spec.md` |
 | plan | `superpowers:writing-plans` (saved as `plan.md`) | plan mode, saved with `templates/plan.md` |
-| build | inline | work the plan task by task |
+| build | inline (lane L with a saved plan may use `superpowers:subagent-driven-development`) | work the plan task by task |
 | style | `ponytail:ponytail` | the repo's CLAUDE.md or AGENTS.md |
 | review | the reviewer (section 3) | same |
 | ui-new | `hallmark` (new pages only; never on an existing design system) | the repo's design docs |
 | debug | `superpowers:systematic-debugging` | reproduce → failing test → root cause → fix |
 
 A provider's own artifact paths and loop limits yield to this skill: artifacts go where section 1 says, and its
-review rounds count toward the three above. `superpowers:subagent-driven-development` runs only when sdlc.json
-names it as `build` (the hook refuses it otherwise): a fresh implementer per task re-reads the code and pays the
-session's whole startup context again, which measured at two to three times the cost of the main session; when
-it is named, set its per-task fix rounds to one and keep only the final review here. Build defaults to inline because `superpowers:executing-plans` ends with
+review rounds count toward the three above. Lanes S and M always build inline. `superpowers:subagent-driven-development`
+runs only on lane L once its `plan.md` is saved (a plan written in the last day), or when sdlc.json names it as
+`build`; the hook refuses it otherwise: a fresh implementer per task re-reads the code and pays the session's whole
+startup context again, two to three times the cost of the main session, which only a plan of several independent
+tasks repays. Set its per-task fix rounds to one and keep only the final review here. Build defaults to inline because `superpowers:executing-plans` ends with
 its own review, a commit and a workspace cleanup; a repo that sets it as `build` skips that final section, since
 section 3 is the review. Committing stays the user's call: the artifacts and tests go into the change's commits
 when the user asks for them.

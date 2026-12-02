@@ -98,8 +98,9 @@ planned files without using up the gate.
 
 `models` maps a subagent type to the model it runs on. On Claude Code the guard hook rewrites every `Agent` call
 that names that type, so the choice holds on every machine instead of depending on the agent passing `model`.
-Without a map, only one floor applies: `sdlc:reviewer` never runs on `haiku`. The same hook refuses
-`superpowers:subagent-driven-development` unless `providers.build` names it.
+Without a map, `sdlc:reviewer` runs on `opus` whatever model the call passes. The same hook refuses
+`superpowers:subagent-driven-development` unless the change is lane L with a `plan.md` saved in the artifacts folder
+in the last day, or `providers.build` names it.
 
 After-edit checks share a 15-second command budget per tool call. A timeout, failed shell launch, or
 missing check command is reported as pending. The hook retries a recognizable shell launch failure

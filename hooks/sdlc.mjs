@@ -187,27 +187,51 @@ const newContent = (ti) =>
 const SDD = /(^|:)subagent-driven-development$/
 const MODEL_ALIASES = ["sonnet", "opus", "haiku", "fable"]
 
-/** Claude's Skill and Agent calls: the build role and the model of each subagent come from sdlc.json, not from
- *  what the agent remembers. {decision, reason, updatedInput?} or null. */
+const LANE_L_PLAN_MS = 24 * 3600 * 1000
+
+/** A lane L change in progress: a `plan.md` in the artifacts folder written within the last day.
+ *  shortcut: mtime stands in for "this change's plan"; read the session's own artifacts if an old plan gets touched. */
+function laneLPlan(root, config) {
+  const dir = join(root, config.artifacts ?? "docs/work")
+  let names
+  try {
+    names = readdirSync(dir)
+  } catch {
+    return false
+  }
+  return names.some((n) => {
+    try {
+      return Date.now() - statSync(join(dir, n, "plan.md")).mtimeMs < LANE_L_PLAN_MS
+    } catch {
+      return false
+    }
+  })
+}
+
+/** Claude's Skill and Agent calls: the build role and the model of each subagent come from sdlc.json and the
+ *  owner's rules, not from what the agent remembers. {decision, reason, updatedInput?} or null. */
 function guardDispatch(e) {
-  const configs = rootsFor(e.cwd).map(loadConfig)
+  const roots = rootsFor(e.cwd)
+  const configs = roots.map(loadConfig)
   if (!configs.length) return null
   if (e.tool === "Skill" && SDD.test(String(e.ti.skill ?? ""))) {
     if (configs.some((c) => SDD.test(String(c.providers?.build ?? "")))) return null
+    if (roots.some((r, i) => laneLPlan(r, configs[i]))) return null
     return {
       decision: "deny",
       reason:
-        "sdlc: build is inline in this repo (sdlc.json providers.build does not name subagent-driven-development), so work the plan here; the review is the sdlc loop. " +
+        "sdlc: build is inline unless the change is lane L with a saved plan.md (none written in the last day) or sdlc.json providers.build names subagent-driven-development. Work the plan here; the review is the sdlc loop. " +
         "A subagent per task re-reads the code and the startup context for every task.",
     }
   }
   if (e.tool !== "Agent" && e.tool !== "Task") return null
   const type = String(e.ti.subagent_type ?? "")
   let model = configs.map((c) => c.models?.[type]).find(Boolean)
-  if (!model && type === "sdlc:reviewer" && e.ti.model === "haiku") model = "sonnet" // the cheapest tier misses defects
+  let why = "sdlc.json"
+  if (!model && type === "sdlc:reviewer" && e.ti.model) [model, why] = ["opus", "every review round runs on opus"]
   // The Agent tool takes aliases only; a typo here would make that subagent type unable to start, so it is skipped.
   if (!MODEL_ALIASES.includes(model) || model === e.ti.model) return null
-  return { decision: "allow", reason: `sdlc: ${type || "subagent"} runs on ${model} (sdlc.json)`, updatedInput: { ...e.ti, model } }
+  return { decision: "allow", reason: `sdlc: ${type || "subagent"} runs on ${model} (${why})`, updatedInput: { ...e.ti, model } }
 }
 
 /** The command as the shell will run it: quoted text and heredoc bodies blanked, so a grep or commit message that only

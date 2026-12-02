@@ -37,7 +37,8 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 - **Once, then remembered.** Atomic temp markers for each session and advice or rule key avoid concurrent rewrites.
 - **Pay for a file once.** The review package lists artifacts and huge files by path, inlines only the diff at 5
   lines of context; R2/R3 package only the fix (`--since`).
-- **Cheapest model that does not miss.** Lane M R1 and scoped rounds on sonnet; never haiku for review.
+- **Review on the most capable model.** Every review round runs on opus (the owner's rule since 0.5.18); the cost is
+  held down by the three-round cap and scoped R2/R3 packages, not by a cheaper reviewer.
 - **Text the agent re-reads every session is short.** The start line, the skill and the deny reasons are budgeted
   like code: a new sentence must remove a wasted turn somewhere.
 

@@ -623,15 +623,23 @@ test("R3-2: commits brought in by merge, pull or checkout are not blamed on the 
   assert.match(shell(`echo mine > vendor/x.ts && ${git} commit -qam own`), /vendor\/x\.ts is protected/) // own commit still caught
 })
 
-test("subagent-driven-development is refused unless sdlc.json names it as build", () => {
+test("subagent-driven-development runs on a lane L plan or when sdlc.json names it as build; lane M stays inline", () => {
   const skill = (cwd) => guard({ tool_name: "Skill", tool_input: { skill: "superpowers:subagent-driven-development" }, cwd })
   assert.equal(skill(repo({})).decision, "deny")
   assert.equal(skill(repo({ providers: { build: "superpowers:subagent-driven-development" } })), null)
+  const laneL = repo({ artifacts: "plans" })
+  mkdirSync(join(laneL, "plans", "2026-12-03-big"), { recursive: true })
+  writeFileSync(join(laneL, "plans", "2026-12-03-big", "plan.md"), "# plan")
+  assert.equal(skill(laneL), null)
+  const stale = join(laneL, "plans", "2026-12-03-big", "plan.md")
+  const old = new Date(Date.now() - 3 * 24 * 3600 * 1000)
+  utimesSync(stale, old, old) // an old change's plan does not make today's task lane L
+  assert.equal(skill(laneL).decision, "deny")
   assert.equal(guard({ tool_name: "Skill", tool_input: { skill: "superpowers:writing-plans" }, cwd: repo({}) }), null)
   assert.equal(skill(mkdtempSync(join(tmpdir(), "sdlc-none-"))), null) // no sdlc.json: not ours to judge
 })
 
-test("a subagent's model comes from sdlc.json, and the reviewer never runs on haiku", () => {
+test("a subagent's model comes from sdlc.json, and the reviewer runs on opus", () => {
   const agent = (cwd, ti) => guard({ tool_name: "Agent", tool_input: { prompt: "p", description: "d", ...ti }, cwd })
   const root = repo({ models: { implementer: "sonnet" } })
   const g = agent(root, { subagent_type: "implementer", model: "opus" })
@@ -639,8 +647,12 @@ test("a subagent's model comes from sdlc.json, and the reviewer never runs on ha
   assert.deepEqual(g.updatedInput, { prompt: "p", description: "d", subagent_type: "implementer", model: "sonnet" })
   assert.equal(agent(root, { subagent_type: "implementer", model: "sonnet" }), null) // already right
   assert.equal(agent(root, { subagent_type: "scout" }), null) // not in the map
-  assert.equal(agent(root, { subagent_type: "sdlc:reviewer", model: "haiku" }).updatedInput.model, "sonnet")
+  assert.equal(agent(root, { subagent_type: "sdlc:reviewer", model: "haiku" }).updatedInput.model, "opus")
+  assert.equal(agent(root, { subagent_type: "sdlc:reviewer", model: "sonnet" }).updatedInput.model, "opus")
   assert.equal(agent(root, { subagent_type: "sdlc:reviewer", model: "opus" }), null)
+  assert.equal(agent(root, { subagent_type: "sdlc:reviewer" }), null) // the agent's own default is opus
+  const own = repo({ models: { "sdlc:reviewer": "sonnet" } }) // a repo may still choose
+  assert.equal(agent(own, { subagent_type: "sdlc:reviewer", model: "opus" }).updatedInput.model, "sonnet")
   assert.equal(agent(repo({ models: { implementer: "opus-4.5" } }), { subagent_type: "implementer" }), null) // not an alias: left alone
   const out = spawnSync("node", [SCRIPT, "guard"], {
     input: JSON.stringify({ tool_name: "Agent", tool_input: { prompt: "p", subagent_type: "implementer" }, cwd: root }),
