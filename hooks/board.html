@@ -49,6 +49,18 @@ summary { cursor: pointer; padding: 10px 4px; min-height: 40px; overflow-wrap: a
 details > div { padding: 0 4px 12px 1.5rem; }
 details p { margin: .25rem 0; }
 footer { color: var(--soft); font-size: .85rem; }
+.tablist { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 12px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+.tablist button { flex: none; position: relative; font: inherit; color: var(--soft); background: none; border: 0; padding: 10px 14px; min-height: 44px; cursor: pointer; }
+.tablist button[aria-selected="true"] { color: var(--ink); }
+.tablist button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 -1px; border-block-end: 3px solid var(--ink); }
+@media (hover: hover) and (pointer: fine) { .tablist button:hover { background: var(--wash); } }
+.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
+.panel[hidden] { display: none; }
+.find { width: 100%; max-width: 24rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-height: 36px; margin: .25rem 0 .5rem; }
+.chips { list-style: none; margin: 0; padding: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.chips li { margin: 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.chips li[hidden], details[hidden] { display: none; }
+@media (prefers-reduced-motion: no-preference) { .tablist { scroll-behavior: smooth; } }
 </style>
 </head>
 <body>
@@ -60,12 +72,35 @@ footer { color: var(--soft); font-size: .85rem; }
 </header>
 <p id="empty" hidden>No trace yet. Work in a repo with the plugin, then run this again.</p>
 <main id="main" hidden>
-  <section aria-labelledby="h-sug"><h2 id="h-sug">Suggestions</h2><div id="sug"></div></section>
-  <section aria-labelledby="h-kpi"><h2 id="h-kpi">This week against last week</h2><dl class="kpis" id="kpi"></dl></section>
-  <section aria-labelledby="h-skills"><h2 id="h-skills">Skills: gated, then loaded? (14 days)</h2><div id="skills"></div></section>
-  <section aria-labelledby="h-review"><h2 id="h-review">Review: model, tokens, findings (14 days)</h2><div id="review"></div></section>
-  <section aria-labelledby="h-friction"><h2 id="h-friction">Friction: refusals, verify, after-edit check</h2><div id="friction"></div></section>
-  <section aria-labelledby="h-sessions"><h2 id="h-sessions">Sessions, newest first</h2><div id="sessions"></div></section>
+  <div class="tablist" id="tabs" focusgroup="tablist nomemory" aria-label="Board sections">
+    <button type="button" id="tab-overview" aria-selected="true" focusgroupstart>Overview</button>
+    <button type="button" id="tab-work" aria-selected="false">Skills for work</button>
+    <button type="button" id="tab-all" aria-selected="false">All skills</button>
+    <button type="button" id="tab-review" aria-selected="false">Review</button>
+    <button type="button" id="tab-friction" aria-selected="false">Friction</button>
+    <button type="button" id="tab-sessions" aria-selected="false">Sessions</button>
+  </div>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" data-tab="overview">
+    <section aria-labelledby="h-sug"><h2 id="h-sug">Suggestions</h2><div id="sug"></div></section>
+    <section aria-labelledby="h-kpi"><h2 id="h-kpi">This week against last week</h2><dl class="kpis" id="kpi"></dl></section>
+  </div>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-work" hidden="until-found" data-tab="work">
+    <section aria-labelledby="h-map"><h2 id="h-map">Which skill is for which work</h2>
+      <p class="muted">When an agent edits the kind of work in the left column, it must first read the skill beside it. The right column says whether that happened.</p><div id="map"></div></section>
+    <section aria-labelledby="h-skills"><h2 id="h-skills">Did agents read the skills they were told to read? (14 days)</h2><div id="skills"></div></section>
+  </div>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-all" hidden="until-found" data-tab="all">
+    <section aria-labelledby="h-inv"><h2 id="h-inv">All your skills</h2><div id="inv"></div></section>
+  </div>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-review" hidden="until-found" data-tab="review">
+    <section aria-labelledby="h-review"><h2 id="h-review">Review: model, tokens, findings (14 days)</h2><div id="review"></div></section>
+  </div>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-friction" hidden="until-found" data-tab="friction">
+    <section aria-labelledby="h-friction"><h2 id="h-friction">Friction: refusals, verify, after-edit check</h2><div id="friction"></div></section>
+  </div>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-sessions" hidden="until-found" data-tab="sessions">
+    <section aria-labelledby="h-sessions"><h2 id="h-sessions">Sessions, newest first</h2><div id="sessions"></div></section>
+  </div>
 </main>
 <footer id="foot"></footer>
 <script type="application/json" id="data">/*DATA*/null</script>
@@ -114,6 +149,56 @@ function render(key) {
     ? h("ol", null, v.suggestions.map((s) => h("li", null, s)))
     : h("p", { class: "muted" }, "No suggestions: nothing crossed a threshold."))
 
+  // One row per kind of work; several skills for the same work share the row.
+  const keys = key === "all" ? Object.keys(D.maps || {}) : (D.maps && D.maps[key] ? [key] : [])
+  $("map").replaceChildren(...(keys.length ? keys.map((repo) => {
+    const stat = Object.fromEntries(((D.byRepo[repo] || {}).skills || []).map((s) => [s.skill, s]))
+    const work = new Map()
+    for (const m of D.maps[repo]) {
+      const name = m.label || m.globs.join(", ")
+      const have = work.get(name) || []
+      work.set(name, have.some((x) => x.skill === m.skill) ? have : [...have, m])
+    }
+    const verdict = (m) => {
+      const s = stat[m.skill]
+      if (!m.installed) return h("span", { class: "bad" }, "not installed")
+      if (!s || !s.gated) return h("span", { class: "muted" }, "not needed yet")
+      return s.loaded ? h("span", { class: "good" }, `read it (${s.loaded} of ${s.gated})`) : h("span", { class: "warn" }, `skipped (${s.gated} times)`)
+    }
+    const rows = [...work].flatMap(([name, list]) => list.map((m, i) => [i ? "" : name, m.skill, verdict(m)]))
+    return h("details", { open: keys.length === 1 || repo === keys[0] ? "" : null }, h("summary", null, repo + " (" + rows.length + " skill" + (rows.length === 1 ? "" : "s") + " tied to work)"),
+      table(repo, [NAME("When an agent edits"), NAME("it must first read"), NAME("so far")], rows, ""))
+  }) : [h("p", { class: "muted" }, "No repo here maps skills to work yet.")]))
+
+  // Every skill the user has, split by whether a repo ties it to some work.
+  const inv = D.inventory || []
+  const tied = inv.filter((x) => x.uses.length)
+  const free = inv.filter((x) => !x.uses.length)
+  const family = (n) => { const p = n.split("-")[0]; return free.filter((x) => x.skill.split("-")[0] === p).length >= 3 ? p + "-…" : "other" }
+  const fam = new Map()
+  for (const x of free) fam.set(family(x.skill), [...(fam.get(family(x.skill)) || []), x.skill])
+  const seen = Object.entries(v.loads || {}).filter(([n]) => free.some((x) => x.skill === n)).reduce((c, [, n]) => c + n, 0)
+  const find = h("input", { class: "find", type: "search", placeholder: "Find a skill by name", "aria-label": "Find a skill by name" })
+  const lists = [...fam].sort((a, b) => (a[0] === "other") - (b[0] === "other") || b[1].length - a[1].length)
+    .map(([f, list]) => ({ el: h("details", null, h("summary", null, f + " (" + list.length + ")"), h("ul", { class: "chips" }, list.map((n) => h("li", { "data-n": n }, n)))) }))
+  find.addEventListener("input", () => {
+    const q = find.value.trim().toLowerCase()
+    for (const { el } of lists) {
+      let any = false
+      for (const li of el.querySelectorAll("li")) { const m = !q || li.dataset.n.includes(q); li.hidden = !m; any = any || m }
+      el.hidden = !any
+      el.open = !!q && any
+    }
+  })
+  $("inv").replaceChildren(
+    h("p", null, inv.length + " skills: " + tied.length + " are tied to work in a repo (an agent is told to read them), " + free.length + " are on demand."),
+    h("p", { class: "muted" }, "On demand means no repo ties the skill to a file type, so the agent has to choose to look. The session start line gives it the catalog path. In these 14 days agents read " + num(seen) + " on-demand skill" + (seen === 1 ? "" : "s") + "."),
+    h("h3", null, "Tied to work (" + tied.length + ")"),
+    table("Skill, then each repo and the work it is for", [NAME("skill"), NAME("repo: work")],
+      tied.map((x) => [x.skill, x.uses.map((u) => u.repo.replace("wattprint-", "") + ": " + u.work).join("  ·  ")]), "None."),
+    h("h3", null, "On demand (" + free.length + "), by family"),
+    find, ...lists.map((l) => l.el))
+
   const k = v.kpi
   const tiles = [["sessions", k.sessions], ["gated then loaded", k.gatedPct, "up", "%"], ["review rounds", k.reviews],
     ["reviewer tokens", k.tokens], ["refusals", k.refusals, "down"], ["verify blocked Stop", k.blocks, "down"], ["hook errors", k.errors, "down"]]
@@ -123,11 +208,11 @@ function render(key) {
   }))
 
   $("skills").replaceChildren(
-    table("Per skill: gated by the hook, then loaded by the same agent", [NAME("skill"), N("gated"), N("loaded after"), N("never loaded")],
+    table("Per skill: times an agent was stopped until it read the skill, and whether it then did", [NAME("skill"), N("told to read"), N("then read it"), N("never read it")],
       v.skills.map((s) => [s.skill, num(s.gated), num(s.loaded), h("span", { class: s.never && !s.loaded ? "warn" : null }, num(s.never))]), "No skill was gated in these 14 days."),
-    h("h3", null, "Maps that name a skill that is not installed"),
+    h("h3", null, "Skills a map asks for that are not installed"),
     v.missing.length ? h("ul", null, v.missing.map((m) => h("li", null, h("span", { class: "bad" }, "! "), `${m.skill} (${m.where.join(", ")})`))) : h("p", { class: "muted" }, "None."),
-    h("h3", null, "Skills installed in the last 14 days that no map names"),
+    h("h3", null, "Skills installed since the last session that no map uses (map one only if it fits your code)"),
     v.fresh.length ? h("p", null, v.fresh.join(", ")) : h("p", { class: "muted" }, "None."))
 
   const r = v.review
@@ -176,6 +261,38 @@ $("versions").textContent = D.versions.length ? `plugin ${D.versions.map((x, i) 
 $("repo").replaceChildren(...["all", ...D.repos].map((r) => h("option", { value: r }, r)))
 $("repo").addEventListener("change", (e) => render(e.target.value))
 $("foot").textContent = `Generated ${when(D.generated)}. Data from ${D.starts ? when(D.starts) : dash}.${D.bad ? ` ${D.bad} unreadable trace lines skipped.` : ""} Rerun: ${D.cmd}`
+const tabs = [...document.querySelectorAll("#tabs button")]
+const panels = [...document.querySelectorAll(".panel")]
+function select(id, focus) {
+  const name = id.replace("tab-", "")
+  for (const t of tabs) {
+    const on = t.id === id
+    t.ariaSelected = String(on)
+    t.toggleAttribute("focusgroupstart", on)
+    t.tabIndex = on ? 0 : -1 // roving tabindex for browsers without focusgroup
+  }
+  for (const p of panels) {
+    const on = p.dataset.tab === name
+    p.hidden = on ? false : "until-found"
+    if (on) p.setAttribute("tabindex", "0"); else p.removeAttribute("tabindex")
+  }
+  const t = document.getElementById(id)
+  t.scrollIntoView({ block: "nearest", inline: "nearest" })
+  if (focus) t.focus()
+  try { history.replaceState(null, "", "#" + name) } catch {}
+}
+tabs.forEach((t, i) => {
+  t.addEventListener("click", () => select(t.id, false))
+  t.addEventListener("keydown", (e) => {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return
+    e.preventDefault()
+    const n = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + tabs.length) % tabs.length
+    select(tabs[n].id, true) // selection follows focus: showing a panel is instant
+  })
+})
+for (const p of panels) p.addEventListener("beforematch", () => select("tab-" + p.dataset.tab, false)) // find-in-page opened it
+const wanted = "tab-" + location.hash.slice(1)
+select(tabs.some((t) => t.id === wanted) ? wanted : "tab-overview", false)
 if (D.starts) { $("main").hidden = false; render("all") } else $("empty").hidden = false
 </script>
 </body>

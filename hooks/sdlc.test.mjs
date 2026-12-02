@@ -1165,6 +1165,16 @@ test("new skills: the first start records a baseline, a later unmapped install i
   assert.doesNotMatch(say(), /New skills/)
 })
 
+test("start tells the agent where the on-demand library catalog is, only when there is one", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  assert.doesNotMatch(start({ cwd: r.root, session_id: "lib0" }) ?? "", /on demand/)
+  mkdirSync(join(r.home, ".agents/skills-library/some-skill"), { recursive: true })
+  writeFileSync(join(r.home, ".agents/skills-library/INDEX.md"), "# index")
+  const msg = start({ cwd: r.root, session_id: "lib1" }) ?? ""
+  assert.match(msg, /[0-9]+ more skills are on demand/)
+  assert.ok(msg.includes("INDEX.md"))
+})
+
 test("init nudge: a git repo with a stack and no sdlc.json is offered sdlc-init once", () => {
   const r = stacked({ files: EXPO, skills: ["expo-router"] })
   assert.match(start({ cwd: r.root, session_id: "n1" }), /offer the sdlc-init skill once/)

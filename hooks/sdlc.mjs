@@ -1073,7 +1073,7 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   }
   if (!roots.length) {
     const dirs = unique([...stackDirs(join(base, "_")), ...childDirs(base)])
-    return (stackLine(dirs) + initNudge(base) + newSkillsLine()).trim() || null
+    return (stackLine(dirs) + initNudge(base) + newSkillsLine() + libraryLine()).trim() || null
   }
   // Remember where each repo stood, so verify also sees work that gets committed during the session.
   const state = readState(stateFile)
@@ -1105,7 +1105,7 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   const fix = problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : ""
   // Lane S is spelled out here so a copy or config edit does not load the whole skill.
   const uncurated = roots.filter((r) => { try { return !skillMap(loadConfig(r)).length && loadConfig(r).stacks !== false } catch { return false } })
-  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${fix}`
+  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${libraryLine()}${fix}`
 }
 
 const unique = (a) => [...new Set(a)]
@@ -1152,6 +1152,18 @@ export function skillDirs() {
     for (const m of readdirSync(cache)) for (const p of readdirSync(join(cache, m))) for (const v of readdirSync(join(cache, m, p))) add(join(cache, m, p, v, "skills"))
   } catch {} // no plugins
   return names
+}
+/** The host lists no skill from the library, so without this line an agent finds one only if it guesses to look.
+ *  Said every session: the path to the catalog is the one thing it cannot work out alone. */
+function libraryLine() {
+  const lib = join(userHome(), ".agents", "skills-library")
+  try {
+    if (!existsSync(join(lib, "INDEX.md"))) return ""
+    const n = readdirSync(lib, { withFileTypes: true }).filter((d) => d.isDirectory()).length
+    return ` ${n} more skills are on demand and not listed by the host. When the task is in a domain no loaded skill covers, Read ${join(lib, "INDEX.md")}, pick one to three, and Read their SKILL.md before you start.`
+  } catch {
+    return ""
+  }
 }
 /** A skill installed since the last session that no stack map names: said once, so a new install is never silent forever.
  *  The first run only records the baseline (the `skills` mode lists what is unmapped now). */

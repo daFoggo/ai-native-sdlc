@@ -1,7 +1,7 @@
 // `node hooks/sdlc.mjs board`: one self-contained page from the trace (~/.sdlc/trace*.jsonl). Loaded only by that mode,
 // so the hooks never parse it. aggregate() is pure; board() does the reading and the writing.
 
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
@@ -133,7 +133,8 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched 
   const sessions = [...bySession].sort((a, b) => b[1].at(-1).ms_t - a[1].at(-1).ms_t).slice(0, cap.sessions).map(([id]) => id)
 
   const mine = repo === "all" ? missing : missing.filter((m) => m.where.some((w) => w === "user map" || w === `repo ${repo}`))
-  const v = { kpi, skills, missing: mine, fresh, review: { summary, rounds: rows.slice(0, cap.rounds).map(({ session, ...r }) => r) }, friction, sessions }
+  const loadCount = Object.fromEntries(count(of(evs, "load"), (e) => String(e.skill)))
+  const v = { kpi, skills, loads: loadCount, missing: mine, fresh, review: { summary, rounds: rows.slice(0, cap.rounds).map(({ session, ...r }) => r) }, friction, sessions }
   v.suggestions = suggest(v, { evs, rows, bySession })
   return v
 }
@@ -197,6 +198,9 @@ export function aggregate(events, { now = Date.now(), missing = [], fresh = [], 
  *  The shipped stacks.json names skills the user may never install: those are not "missing". */
 function mapHealth(now) {
   const dirs = skillDirs()
+  const localDirs = [".claude", ".agents"]
+  const have = new Set() // repo-local skills: not missing, but still mapped
+  const maps = {} // repo -> what each map entry attaches, for the page
   const named = new Map() // bare skill -> where
   const add = (skill, where) => named.set(bareSkill(skill), [...new Set([...(named.get(bareSkill(skill)) ?? []), where])])
   try {
@@ -206,29 +210,47 @@ function mapHealth(now) {
   const repos = loadState().repos
   for (const [name, root] of Object.entries(repos && typeof repos === "object" ? repos : {})) {
     try {
-      for (const k of skillMap(loadConfig(root))) add(k.skill, `repo ${name}`)
+      for (const k of skillMap(loadConfig(root))) {
+        // a skill kept in the repo's own skills folder is installed for that repo
+        const local = localDirs.some((d) => existsSync(join(root, d, "skills", bareSkill(k.skill))))
+        if (local) have.add(bareSkill(k.skill))
+        else add(k.skill, `repo ${name}`)
+        const row = { globs: [].concat(k.glob), skill: bareSkill(k.skill), installed: local || dirs.has(bareSkill(k.skill)) }
+        if (typeof k.label === "string") row.label = k.label
+        ;(maps[name] ??= []).push(row)
+      }
     } catch {} // the repo moved or its config is broken: nothing to say about its map
   }
   const missing = [...named].filter(([s]) => !dirs.has(s)).map(([skill, where]) => ({ skill, where })).sort((a, b) => a.skill.localeCompare(b.skill))
-  const mapped = new Set([...named.keys(), ...loadStacks().flatMap((s) => s.skills.map((k) => bareSkill(k?.skill)))])
-  // Plugin cache folders are rewritten on every plugin update, so their dates say nothing: user-installed skills only.
-  const cache = join(userHome(), ".claude", "plugins", "cache")
-  const fresh = [...dirs].filter(([n, d]) => {
-    if (mapped.has(n) || d.startsWith(cache)) return false
-    try {
-      return statSync(d).mtimeMs > now - WINDOW
-    } catch {
-      return false
+  const mapped = new Set([...named.keys(), ...have, ...loadStacks().flatMap((s) => s.skills.map((k) => bareSkill(k?.skill)))])
+  // New = installed now but absent from the list the last session start recorded. File dates would flag every skill a sync touched.
+  const seen = loadState().skills
+  const cache = join(userHome(), ".claude", "plugins", "cache") // plugin folders are rewritten on every update: not "new"
+  const fresh = Array.isArray(seen) ? [...dirs].filter(([n, d]) => !seen.includes(n) && !mapped.has(n) && !d.startsWith(cache)).map(([n]) => n).sort() : []
+  // Every skill the user has (their own folders and each repo's), with the work it is mapped to; none = on demand.
+  const inventory = new Map()
+  for (const [n, d] of dirs) if (!d.startsWith(cache)) inventory.set(n, [])
+  for (const [name, root] of Object.entries(repos && typeof repos === "object" ? repos : {}))
+    for (const d of localDirs) {
+      try {
+        for (const e of readdirSync(join(root, d, "skills"), { withFileTypes: true })) if (e.isDirectory() && !inventory.has(e.name)) inventory.set(e.name, [])
+      } catch {} // no skills folder in this repo
     }
-  }).map(([n]) => n).sort()
-  return { missing, fresh }
+  for (const [repo, rows] of Object.entries(maps))
+    for (const m of rows) {
+      const uses = inventory.get(m.skill) ?? []
+      inventory.set(m.skill, uses)
+      uses.push({ repo, work: m.label ?? m.globs.join(", ") })
+    }
+  return { missing, fresh, maps, inventory: [...inventory].map(([skill, uses]) => ({ skill, uses })).sort((a, b) => a.skill.localeCompare(b.skill)) }
 }
 
 /** Writes ~/.sdlc/board.html (under SDLC_HOME when set) and returns its path. */
 export function board({ now = Date.now() } = {}) {
   const home = userHome()
   const { events, bad } = readTrace(home)
-  const data = { ...aggregate(events, { now, bad, ...mapHealth(now) }), cmd: `node "${fileURLToPath(new URL("./sdlc.mjs", import.meta.url))}" board` }
+  const { maps, inventory, ...health } = mapHealth(now)
+  const data = { ...aggregate(events, { now, bad, ...health }), maps, inventory, cmd: `node "${fileURLToPath(new URL("./sdlc.mjs", import.meta.url))}" board` }
   const json = JSON.stringify(data).replaceAll("<", "\\u003c") // no "</script>" can close the data block
   const html = readFileSync(new URL("./board.html", import.meta.url), "utf8").replace("/*DATA*/null", () => json)
   const file = join(home, ".sdlc", "board.html")

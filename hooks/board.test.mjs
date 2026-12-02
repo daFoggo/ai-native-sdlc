@@ -178,11 +178,24 @@ test("board: a 2 MB trace renders under 100 KB in under 300 ms", () => {
 test("board: new skills come from the user's own folders, not the plugin cache; a user-map skill not installed is missing", () => {
   const home = homeWith([JSON.stringify(ev(1, { ev: "start" }))])
   for (const d of [".agents/skills-library/new-one", ".claude/plugins/cache/mk/plug/1.0/skills/plugin-skill"]) mkdirSync(join(home, d), { recursive: true })
+  writeFileSync(join(home, ".sdlc/state.json"), JSON.stringify({ skills: ["old-one"] })) // what the last session start saw
   writeFileSync(join(home, ".agents/skills-map.json"), JSON.stringify([{ id: "mine", when: ["package.json"], skills: [{ skill: "gone-skill", glob: "**" }] }]))
   const html = readFileSync(board({ now: NOW }), "utf8")
   const data = JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
   assert.deepEqual(data.byRepo.all.fresh, ["new-one"])
   assert.deepEqual(data.byRepo.all.missing, [{ skill: "gone-skill", where: ["user map"] }])
+})
+
+test("board: a repo map skill that lives in the repo's own skills folder is not missing, and the page gets the map rows", () => {
+  const home = homeWith([JSON.stringify(ev(1, { ev: "start" }))])
+  const repo = mkdtempSync(join(BASE, "repo-"))
+  mkdirSync(join(repo, ".claude/skills/local-skill"), { recursive: true })
+  writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [{ glob: "**", skill: "local-skill" }, { glob: "**", skill: "gone-skill" }] }))
+  writeFileSync(join(home, ".sdlc/state.json"), JSON.stringify({ repos: { demo: repo } }))
+  const html = readFileSync(board({ now: NOW }), "utf8")
+  const data = JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
+  assert.deepEqual(data.byRepo.all.missing, [{ skill: "gone-skill", where: ["repo demo"] }])
+  assert.deepEqual(data.maps.demo.map((m) => [m.skill, m.installed]), [["local-skill", true], ["gone-skill", false]])
 })
 
 test("aggregate: after an upgrade from 0.6.x, last week is unknown until the first start event is a week old", () => {
