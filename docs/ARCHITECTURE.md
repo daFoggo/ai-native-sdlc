@@ -37,8 +37,10 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 - **Once, then remembered.** Atomic temp markers for each session and advice or rule key avoid concurrent rewrites.
 - **Pay for a file once.** The review package lists artifacts and huge files by path, inlines only the diff at 5
   lines of context; R2/R3 package only the fix (`--since`).
-- **Review on the most capable model.** Every review round runs on opus (the owner's rule since 0.5.18); the cost is
-  held down by the three-round cap and scoped R2/R3 packages, not by a cheaper reviewer.
+- **Review depth follows the round.** R1 runs on opus. A scoped follow-up that only checks named fixes (at most 60
+  changed code lines, no risky path) runs on sonnet; anything bigger or unmeasurable stays on opus, because a follow-up
+  that carries new logic is a full review of that logic (R2 of 0.6.0 found a real defect in code added after R1). The
+  `review` trace events let the owner compare the tiers' findings before moving the line.
 - **Text the agent re-reads every session is short.** The start line, the skill and the deny reasons are budgeted
   like code: a new sentence must remove a wasted turn somewhere.
 

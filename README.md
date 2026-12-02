@@ -124,7 +124,9 @@ What happens in each situation (nothing below needs a per-repo setup beyond what
 
 `models` maps a subagent type to the model it runs on. On Claude Code the guard hook rewrites every `Agent` call
 that names that type, so the choice holds on every machine instead of depending on the agent passing `model`.
-Without a map, `sdlc:reviewer` runs on `opus` whatever model the call passes. The same hook refuses
+Without a map, `sdlc:reviewer` runs on `opus` for the full round and for any follow-up round over 60 changed code lines (or on a
+`riskyPaths` file, or whose package cannot be read), on `sonnet` for a smaller scoped follow-up; `scopedReviewLines` sets the
+limit (`0`: always opus). The same hook refuses
 `superpowers:subagent-driven-development` unless the change is lane L with a `plan.md` saved in the artifacts folder
 in the last day, or `providers.build` names it.
 

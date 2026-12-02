@@ -88,9 +88,13 @@ R1 and up to two scoped follow-ups for open findings. The owner can set a lower 
 run R1, verify the fixes, and name any Must-fix or Should-fix items whose independent recheck was cut.
 An open Must-fix at the cap stays open for the owner, even if other checks pass.
 
-The reviewer (role `review`) is always a fresh context on the most capable model, in every lane and round (the
-owner's rule: a missed defect costs more than the review). On Claude Code it is the `sdlc:reviewer` agent, whose
-default is `opus`; the guard rewrites any other `model` passed to it to `opus` unless sdlc.json `models` names one.
+The reviewer (role `review`) is always a fresh context. R1 (the full round) runs on the most capable model; a scoped
+follow-up runs on a mid-tier model only when its package changes at most 60 code lines (docs and tests not counted),
+none on a `riskyPaths` file: it then only checks named fixes. A larger follow-up, or one with new logic, runs on the most
+capable model, as does any package the hook cannot measure. On Claude Code it is the `sdlc:reviewer` agent, whose default
+is `opus`; the guard sets the model from the round (`mode:` and the package path in the prompt), so passing a model
+is never needed, unless sdlc.json `models` names one for it (then that wins). `scopedReviewLines` changes the 60;
+`0` makes every round opus. Each dispatch is traced (`review` event: mode, model, lines).
 Elsewhere, start a fresh subagent whose instructions are
 [references/reviewer.md](references/reviewer.md), on the host's most capable model, told to change nothing;
 a host with no subagents gets the same file in a new session. Package the change first:

@@ -1,0 +1,4 @@
+# Review: reviewer model by round (lane M)
+R1 (opus, full): fix 1, 2, 3. 1 long risky path shortened by git (".../") -> opus when riskyPaths set; 2 only the first package measured -> all packages added, any unreadable -> opus; 3 tests wrote to the real ~/.sdlc -> SDLC_HOME in a temp folder; 4 quoted "mode: scoped" -> first mode only; 5 pinned model untraced -> traced with pinned:true. All fixed with tests.
+R2 (sonnet, scoped, 56 changed code lines: the new rule applied to itself): all five addressed; one Minor (a package named twice counted twice, pushes toward opus only) fixed with a Set and a test. Sonnet R2 used 26k tokens against 38-66k for the opus rounds; it caught the same class of defect as R1 did on this delta, one data point for the tier comparison.
+Ruling: the 60-line threshold stays until the trace holds about ten reviews.

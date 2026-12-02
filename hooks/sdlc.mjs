@@ -212,6 +212,46 @@ function laneLPlan(root, config) {
   })
 }
 
+const SCOPED_LINES = 60 // changed code lines up to which a scoped follow-up round runs on sonnet
+
+/** The reviewer's model: opus for the full round (R1) and for any follow-up that is not a small, plain fix; sonnet for a
+ *  scoped round whose package changes at most `scopedReviewLines` (default 60) code lines, none on a risky path. A package
+ *  that cannot be read or parsed is opus: a missed defect costs more than the round. [model, why] */
+function reviewerModel(e, roots, configs, pinned) {
+  const prompt = String(e.ti.prompt ?? "")
+  const limit = configs.map((c) => c.scopedReviewLines).find((n) => Number.isInteger(n) && n >= 0) ?? SCOPED_LINES
+  const mode = prompt.match(/\bmode:\s*(full|scoped)\b/i)?.[1].toLowerCase() ?? "full" // the first one: a quoted "mode: scoped" later is not the round
+  let result = ["opus", "the full round runs on opus"]
+  let lines = null
+  if (mode === "scoped") {
+    // One package per repo the change touches: add them up, and any one that cannot be read makes the round opus.
+    const pkgs = [...new Set([...prompt.matchAll(/[^\s"'<>]*sdlc-review-[^\s"'<>]*\.md/g)].map((m) => m[0]))]
+    const risky = roots.flatMap((r, i) => [configs[i].riskyPaths ?? []].flat())
+    let readable = pkgs.length > 0
+    let hitsRisk = false
+    lines = 0
+    for (const pkg of pkgs) {
+      let stat = ""
+      try {
+        stat = readFileSync(pkg, "utf8").slice(0, 20000).split("## Stat")[1]?.split(/\n\s*\n/)[0] ?? ""
+      } catch {} // no package to measure
+      if (!stat) readable = false
+      for (const m of stat.matchAll(/^ (\S.*?)\s+\|\s+(\d+)/gm)) {
+        if (/\.(md|txt)$|(^|\/)(docs|tests?|fixtures)\/|\.test\.|\.spec\./i.test(m[1])) continue // prose and tests do not count
+        lines += Number(m[2])
+        // git shortens a long path at the front ("..."): it cannot be matched, so with risky paths set it counts as one
+        if (risky.length && (m[1].startsWith(".../") || matches(m[1].trim(), risky))) hitsRisk = true
+      }
+    }
+    result =
+      readable && lines > 0 && lines <= limit && !hitsRisk
+        ? ["sonnet", `a scoped round of ${lines} changed code lines (limit ${limit}), no risky path`]
+        : ["opus", readable ? `a scoped round of ${lines} changed code lines or a risky path: opus` : "no readable package: opus"]
+  }
+  trace({ ev: "review", mode, model: pinned ?? result[0], lines, pinned: Boolean(pinned) || undefined, session: e.session })
+  return pinned ? [pinned, "sdlc.json"] : result
+}
+
 /** Claude's Skill and Agent calls: the build role and the model of each subagent come from sdlc.json and the
  *  owner's rules, not from what the agent remembers. {decision, reason, updatedInput?} or null. */
 function guardDispatch(e) {
@@ -232,7 +272,10 @@ function guardDispatch(e) {
   const type = String(e.ti.subagent_type ?? "")
   let model = configs.map((c) => c.models?.[type]).find(Boolean)
   let why = "sdlc.json"
-  if (!model && type === "sdlc:reviewer" && e.ti.model) [model, why] = ["opus", "every review round runs on opus"]
+  if (type === "sdlc:reviewer") {
+    ;[model, why] = reviewerModel(e, roots, configs, model)
+    if (model === "opus" && !e.ti.model) return null // the agent's own default is opus
+  }
   // The Agent tool takes aliases only; a typo here would make that subagent type unable to start, so it is skipped.
   if (!MODEL_ALIASES.includes(model) || model === e.ti.model) return null
   return { decision: "allow", reason: `sdlc: ${type || "subagent"} runs on ${model} (${why})`, updatedInput: { ...e.ti, model } }
@@ -905,7 +948,7 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
 const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
-  "providers", "models", "skills", "stacks", "map", "artifacts", "debt", "pathPrepend", "secrets"])
+  "providers", "models", "scopedReviewLines", "skills", "stacks", "map", "artifacts", "debt", "pathPrepend", "secrets"])
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
  *  shows up before the agent trips on it. Silent (no tokens) when the config is healthy. */

@@ -13,6 +13,7 @@ const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 // Every repo of this run lives under one folder, removed at the end, so parent-folder tests see only their own.
 const BASE = mkdtempSync(join(tmpdir(), "sdlc-suite-"))
 after(() => rmSync(BASE, { recursive: true, force: true }))
+process.env.SDLC_HOME = join(BASE, "home0") // trace and state files of the suite never reach the real home
 
 function repo(config, dir = ".claude", parent = BASE) {
   const root = mkdtempSync(join(parent, "repo-"))
@@ -1228,4 +1229,61 @@ test("the hook runs when started through a symlink or junction into the plugin (
   const home = mkdtempSync(join(BASE, "home-"))
   const out = spawnSync("node", [join(link, "sdlc.mjs"), "trace"], { encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
   assert.match(out.stdout, /No skill trace yet/)
+})
+
+// ---- reviewer model by round ------------------------------------------------------------------
+
+const pkgFile = (stat) => {
+  const f = join(BASE, `sdlc-review-${stackN++}.md`)
+  writeFileSync(f, `# Review package\n\nRepo: x\n\n## Stat\n${stat}\n\n\n## Listed\n`)
+  return f
+}
+const reviewAgent = (cwd, prompt, model) => guard({ tool_name: "Agent", tool_input: { prompt, description: "d", subagent_type: "sdlc:reviewer", ...(model && { model }) }, cwd })
+
+test("reviewer model: R1 is opus; a small scoped fix round is sonnet; a big, risky or unmeasurable one is opus", () => {
+  const root = repo({ riskyPaths: ["src/auth/**"] })
+  const small = pkgFile(" src/a.mjs | 20 +++\n src/b.mjs | 10 ++\n docs/x.md | 300 +++\n src/a.test.mjs | 400 +++\n 4 files changed")
+  const big = pkgFile(" src/a.mjs | 90 +++\n 1 file changed")
+  const risky = pkgFile(" src/auth/login.mjs | 5 +-\n 1 file changed")
+  const ask = (pkg, mode) => reviewAgent(root, `Review package: ${pkg}\nmode: ${mode}`, "opus")
+  assert.equal(ask(small, "full"), null) // already opus
+  assert.equal(reviewAgent(root, `Review package: ${big}\nmode: full`, "sonnet").updatedInput.model, "opus")
+  assert.equal(ask(small, "scoped").updatedInput.model, "sonnet") // 30 code lines; docs and tests do not count
+  assert.equal(reviewAgent(root, `Review package: ${small}\nmode: scoped`).updatedInput.model, "sonnet") // none passed: still set
+  assert.equal(ask(big, "scoped"), null)
+  assert.equal(ask(risky, "scoped"), null)
+  assert.equal(reviewAgent(root, `Review package: ${join(BASE, "missing.md")}\nmode: scoped`, "sonnet").updatedInput.model, "opus")
+  assert.equal(reviewAgent(root, "mode: scoped", "sonnet").updatedInput.model, "opus") // no package named
+})
+
+test("reviewer model: sdlc.json models and scopedReviewLines override the rule", () => {
+  const small = pkgFile(" src/a.mjs | 20 +++\n 1 file changed")
+  const always = repo({ scopedReviewLines: 0 })
+  assert.equal(reviewAgent(always, `Review package: ${small}\nmode: scoped`, "sonnet").updatedInput.model, "opus")
+  const wide = repo({ scopedReviewLines: 500 })
+  assert.equal(reviewAgent(wide, `Review package: ${pkgFile(" src/a.mjs | 400 +++\n 1 file changed")}\nmode: scoped`, "opus").updatedInput.model, "sonnet")
+  const pinned = repo({ models: { "sdlc:reviewer": "opus" } })
+  assert.equal(reviewAgent(pinned, `Review package: ${small}\nmode: scoped`, "opus"), null)
+})
+
+test("reviewer model: several packages add up; a quoted mode does not change the round; a shortened risky path is opus; a pinned model is traced", () => {
+  const root = repo({ riskyPaths: ["src/auth/**"] })
+  const a = pkgFile(" src/a.mjs | 10 ++\n 1 file changed")
+  const b = pkgFile(" src/b.mjs | 400 +++\n 1 file changed")
+  assert.equal(reviewAgent(root, `Review package: ${a}\nReview package: ${b}\nmode: scoped`, "sonnet").updatedInput.model, "opus")
+  assert.equal(reviewAgent(root, `Review package: ${a}\nReview package: ${join(BASE, "sdlc-review-missing.md")}\nmode: scoped`, "sonnet").updatedInput.model, "opus")
+  assert.equal(reviewAgent(root, `Review package: ${a}\nmode: full\nAreas: "mode: scoped" -> sonnet`, "sonnet").updatedInput.model, "opus")
+  const cut = pkgFile(" .../providers/oauth2/handlers/refresh-token-rotation-service.mjs | 5 +-\n 1 file changed")
+  assert.equal(reviewAgent(root, `Review package: ${cut}\nmode: scoped`, "sonnet").updatedInput.model, "opus")
+  assert.equal(reviewAgent(repo({}), `Review package: ${cut}\nmode: scoped`, "opus").updatedInput.model, "sonnet") // no risky paths set: nothing to protect
+  const home = mkdtempSync(join(BASE, "home-"))
+  process.env.SDLC_HOME = home
+  reviewAgent(repo({ models: { "sdlc:reviewer": "opus" } }), `Review package: ${a}\nmode: scoped`, "opus")
+  const ev = readFileSync(join(home, ".sdlc/trace.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l))
+  assert.deepEqual(ev.map((e) => [e.ev, e.model, e.pinned]), [["review", "opus", true]])
+})
+
+test("reviewer model: a package named twice is counted once", () => {
+  const a = pkgFile(" src/a.mjs | 40 +++\n 1 file changed")
+  assert.equal(reviewAgent(repo({}), `Review package: ${a}\nsee ${a}\nmode: scoped`, "opus").updatedInput.model, "sonnet")
 })
