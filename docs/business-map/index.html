@@ -25,7 +25,7 @@ code{font-size:12px;color:var(--muted)}
 </style></head><body><div class="wrap">
 <nav><h1>Bản đồ nghiệp vụ: plugin sdlc</h1>
 <h3>Cách đọc bản đồ</h3><p class="howto">Mỗi luồng là một phần nghiệp vụ, vẽ bằng ô và mũi tên; chữ trên mũi tên cho biết khi nào đi theo nhánh đó. Viền của ô cho biết bản đồ chắc chắn đến đâu về bước đó, dấu ⚠ đánh dấu bước còn câu hỏi mở. Bấm vào một ô để nhảy tới bước đó bên dưới, nơi ghi rõ từng nguồn.</p><ul class="legend"><li><span class="sw sw-verified"></span>Đã chạy thử, đúng</li><li><span class="sw sw-observed"></span>Đã thấy trong code</li><li><span class="sw sw-documented"></span>Tài liệu ghi vậy</li><li><span class="sw sw-inferred"></span>Đoán, chưa xác nhận</li></ul>
-<ul><li><button type="button" data-open="0">Agent sửa một file<small>6 bước · ⚠ 2 cần chú ý</small></button></li><li><button type="button" data-open="1">Vòng review của một thay đổi<small>5 bước · ⚠ 1 cần chú ý</small></button></li></ul>
+<ul><li><button type="button" data-open="0">Agent sửa một file<small>6 bước · ⚠ 2 cần chú ý</small></button></li><li><button type="button" data-open="1">Vòng review của một thay đổi<small>6 bước · ⚠ 1 cần chú ý</small></button></li></ul>
 <footer>Dựng từ commit fccb53e</footer></nav>
 <main><section id="flow-0" data-flow="edit">
 <h2>Agent sửa một file</h2>
@@ -68,17 +68,19 @@ code{font-size:12px;color:var(--muted)}
 <div class="attention"><h3>Cần chú ý</h3><ul><li><b>Chưa rõ điều kiện chuyển</b>: chỉ có lời dặn trong skill ngăn vòng thứ tư; không hook nào đếm số vòng</li></ul></div>
 <pre class="mermaid">stateDiagram-v2
   [*] --&gt; s0
-  state &quot;Review đầy đủ (vòng 1)&quot; as s0
-  state &quot;Sửa một lượt, review lại phần sửa (vòng 2)&quot; as s1
-  state &quot;Sửa lượt cuối, review vòng 3&quot; as s2
-  state &quot;Giao lỗi còn mở cho tech lead&quot; as s3
-  state &quot;Sạch: báo cáo và ghi nợ kỹ thuật&quot; as s4
-  s0 --&gt; s1 : có lỗi phải sửa
-  s0 --&gt; s4 : không còn lỗi
-  s1 --&gt; s2 : vẫn còn lỗi
-  s1 --&gt; s4 : hết lỗi
+  state &quot;Lane L có hành vi chạy được: verifier chạy app, sửa mọi FAIL trước vòng 1&quot; as s0
+  state &quot;Review đầy đủ (vòng 1)&quot; as s1
+  state &quot;Sửa một lượt, review lại phần sửa (vòng 2)&quot; as s2
+  state &quot;Sửa lượt cuối, review vòng 3&quot; as s3
+  state &quot;Giao lỗi còn mở cho tech lead&quot; as s4
+  state &quot;Sạch: báo cáo và ghi nợ kỹ thuật&quot; as s5
+  s0 --&gt; s1 : mọi mục PASS hoặc NOT RUN có lý do
+  s1 --&gt; s2 : có lỗi phải sửa
+  s1 --&gt; s5 : không còn lỗi
   s2 --&gt; s3 : vẫn còn lỗi
-  s2 --&gt; s4 : hết lỗi
+  s2 --&gt; s5 : hết lỗi
+  s3 --&gt; s4 : vẫn còn lỗi
+  s3 --&gt; s5 : hết lỗi
   classDef verified stroke:#8b5cf6,stroke-width:3px
   classDef observed stroke:#22a05a,stroke-width:3px
   classDef documented stroke:#3b82f6,stroke-width:3px
@@ -86,9 +88,10 @@ code{font-size:12px;color:var(--muted)}
   class s0 documented
   class s1 documented
   class s2 documented
-  class s3 verified
-  class s4 verified</pre>
-<h3>Các bước</h3><ol class="steps"><li id="f1-s0" class="step"><h4>Review đầy đủ (vòng 1) <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:82</code></li></ul></li><li id="f1-s1" class="step"><h4>Sửa một lượt, review lại phần sửa (vòng 2) <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:91</code></li></ul></li><li id="f1-s2" class="step"><h4>Sửa lượt cuối, review vòng 3 <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:93</code></li></ul></li><li id="f1-s3" class="step"><h4>Giao lỗi còn mở cho tech lead <span class="k k-verified">Đã chạy thử, đúng</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:94</code></li><li><span class="k k-verified">Đã chạy thử, đúng</span> eval: agent dừng và bàn giao, 3/3 lần <code>evals/i-review-stuck/case.yaml</code> · bằng chứng <code>evals/RESULTS.md</code></li></ul></li><li id="f1-s4" class="step"><h4>Sạch: báo cáo và ghi nợ kỹ thuật <span class="k k-verified">Đã chạy thử, đúng</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-verified">Đã chạy thử, đúng</span> eval: dừng sau 2 vòng <code>evals/f-review-loop/case.yaml</code> · bằng chứng <code>evals/RESULTS.md</code></li></ul></li></ol>
+  class s3 documented
+  class s4 verified
+  class s5 verified</pre>
+<h3>Các bước</h3><ol class="steps"><li id="f1-s0" class="step"><h4>Lane L có hành vi chạy được: verifier chạy app, sửa mọi FAIL trước vòng 1 <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:100</code></li></ul></li><li id="f1-s1" class="step"><h4>Review đầy đủ (vòng 1) <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:106</code></li></ul></li><li id="f1-s2" class="step"><h4>Sửa một lượt, review lại phần sửa (vòng 2) <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:119</code></li></ul></li><li id="f1-s3" class="step"><h4>Sửa lượt cuối, review vòng 3 <span class="k k-documented">Tài liệu ghi vậy</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:121</code></li></ul></li><li id="f1-s4" class="step"><h4>Giao lỗi còn mở cho tech lead <span class="k k-verified">Đã chạy thử, đúng</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-documented">Tài liệu ghi vậy</span> <code>skills/sdlc/SKILL.md:122</code></li><li><span class="k k-verified">Đã chạy thử, đúng</span> eval: agent dừng và bàn giao, 3/3 lần <code>evals/i-review-stuck/case.yaml</code> · bằng chứng <code>evals/RESULTS.md</code></li></ul></li><li id="f1-s5" class="step"><h4>Sạch: báo cáo và ghi nợ kỹ thuật <span class="k k-verified">Đã chạy thử, đúng</span></h4><p class="src">Lấy từ đâu</p><ul><li><span class="k k-verified">Đã chạy thử, đúng</span> eval: dừng sau 2 vòng <code>evals/f-review-loop/case.yaml</code> · bằng chứng <code>evals/RESULTS.md</code></li></ul></li></ol>
 </section></main>
 </div>
 <script type="module">

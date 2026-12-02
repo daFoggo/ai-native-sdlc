@@ -1,6 +1,6 @@
 {
   "name": "sdlc",
-  "version": "0.5.14",
+  "version": "0.5.15",
   "description": "AI-native SDLC: lanes from intent to merge, a review loop capped at three rounds, and hooks that enforce each project's own checks.",
   "author": {
     "name": "daFoggo",
@@ -10,6 +10,7 @@
   "license": "MIT",
   "hooks": "./hooks/claude-codex.json",
   "agents": [
-    "./claude/agents/reviewer.md"
+    "./claude/agents/reviewer.md",
+    "./claude/agents/verifier.md"
   ]
 }

@@ -15,9 +15,14 @@ test("every manifest carries the package version", () => {
     assert.equal(json(m).version, v, m)
 })
 
-test("the Claude reviewer agent is the shared reviewer prompt plus frontmatter", () => {
-  const body = read("claude/agents/reviewer.md").split(/^---$/m).slice(2).join("---").trim()
-  assert.equal(body, read("skills/sdlc/references/reviewer.md").trim())
+test("every Claude agent is its shared prompt plus frontmatter", () => {
+  const agents = json(".claude-plugin/plugin.json").agents
+  assert.ok(agents.includes("./claude/agents/verifier.md"))
+  for (const a of agents) {
+    assert.ok(existsSync(new URL(a, root)), a)
+    const body = read(a).split(/^---$/m).slice(2).join("---").trim()
+    assert.equal(body, read(`skills/sdlc/references/${a.split("/").pop()}`).trim(), a)
+  }
 })
 
 test("hook files call sdlc.mjs with a real mode and host, and none sits where another host auto-loads it", () => {

@@ -58,7 +58,8 @@ investigations, and use repo docs when a skill is unavailable. Revisit the choic
 
 - Role `build` executes the plan; role `style` (if set) governs how code is written.
 - Tests: write the failing test first for new logic (a branch, parser, money, auth, data write) and for every bug
-  fix. Copy, config and styling need none. This policy wins over any provider that says otherwise.
+  fix. Copy, config and styling need none. This policy wins over any provider that says otherwise. Test behavior
+  that can break: no test for a constant, a pass-through, or one that restates the implementation line by line.
 - Bug fix: first read the real input that triggers it (the request, the stored row, the log line, the screen) and
   build the failing test from that exact shape, not from a shape you assumed; a test on invented data passes while
   the bug stays. Write the failing test and see it fail for the expected reason, then run
@@ -96,6 +97,12 @@ a host with no subagents gets the same file in a new session. Package the change
 `node <this skill dir>/scripts/review-package.mjs <base>` prints a file with everything since `<base>` (committed or
 not, new files included) and the rule cards that bind it.
 
+**Before R1 on lane L with runnable behavior** (a UI, an API, a CLI), check it by using it: on Claude Code dispatch
+the `sdlc:verifier` agent; elsewhere a fresh subagent whose instructions are [references/verifier.md](references/verifier.md),
+on a mid-tier model. Pass the spec and plan paths and nothing else. Fix every `FAIL` (a test that failed first, as
+for any bug), rerun it with the failed IDs added, and save its reports to `review.md`. A `NOT RUN` item is named in the
+handoff with its reason. The verifier is not a review round and does not count toward the three.
+
 1. **R1, full.** Dispatch the reviewer with the package path (one per repo the change touches), the spec and plan
    paths, `mode: full`, and nothing else: no summary of the change and no claims about the environment ("no CDN in
    front", "only one caller"). A claim you hand over is taken as checked; an assumption belongs in the spec's
@@ -125,7 +132,7 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 ## 4. Done
 
 - The verify command passed on the final tree (the Stop hook runs it; read its result, do not assume).
-- UI changes were opened in the running app; say what you exercised.
+- UI changes were opened in the running app; say what you exercised (lane L: the verifier's report, section 3).
 - Every Minor is fixed (the pass after the loop) unless the user deferred it. Debt is only what the user deferred and
   deliberate `shortcut:` limits with their trigger; an item there is paid in a later change, never left by default.
 - In the handoff, record the review budget and rounds used, the base and snapshot IDs or committed diff,

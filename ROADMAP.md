@@ -58,7 +58,8 @@ Open work after the first pilot (2026-11-20, wattprint-web). Most important firs
 - [x] Secrets kept out of the diff (guard), approval gates (`approve` → ask), record-ID linkage in templates, the
       "second mistake goes into CLAUDE.md/AGENTS.md" rule, CI templates, `bands.yaml`, git metrics.
 - [ ] A hook that keeps `plan.md` in step with the diff (the playbook suggests one; today it is an instruction).
-- [ ] A verifier subagent that runs the app and checks behavior against `plan.md` before done.
+- [x] A verifier subagent that runs the app and checks behavior against `plan.md` before done (0.5.15: `sdlc:verifier`,
+      lane L before R1). Left: nothing enforces that it ran; `disallowedTools` is its only guard besides the prompt.
 - [ ] Spec generation triggered by an accepted `intent.md` (a CI job on merge), and the managed-settings example.
 
 - [x] Writes that bypass the file tools: a subagent or MCP tool now gets the after-tool check (0.3.2). Left: Codex's

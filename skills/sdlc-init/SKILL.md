@@ -25,6 +25,16 @@ one runs for dozens of turns.
    a rule that fails on day one, and never loosen a rule to make it pass.
 3. **Make the checkable rules real**, in the repo's own lint config so CI and humans get them too. Keep changes
    to existing code to the fixes from step 2, and restore anything a formatter reflowed that the change did not need.
+   **Anti-slop rules.** Agents repeat patterns no doc forbids (chained type assertions, `range(len(x))`, defensive
+   guards on values that cannot be missing). Offer the published set for each language the repo uses, and put each
+   rule through step 2 like a doc's rule: only the rules the repo passes, or passes after fixes and cited waivers, ship.
+   - TypeScript/JavaScript on Oxlint: `dmmulroy/anti-slop`, vendored into the repo (not a dependency); read its
+     README first, which names the config it prefers.
+   - Python: `scb-check` from the SlopCodeBench authors, as a per-file check (`uvx scb-check check {file}`, exit 1 on
+     findings).
+   - `@factory/eslint-plugin` shows how to write such rules; its README says it is not maintained, so copy ideas into
+     the repo's own rules instead of installing it.
+   A slop pattern found in this repo's own history (a review finding that recurs) becomes a repo rule the same way.
 4. **Rule cards** for the judgment rules: `.claude/rules/<area>.md` (or `.agents/rules/`) with `paths:` globs
    (template: `../sdlc/templates/rule.md`). Claude Code loads them when it touches a matching file; on the other
    hosts the check hook hands them over after the first edit of a matching file, and the review package always
