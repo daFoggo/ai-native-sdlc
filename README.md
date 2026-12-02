@@ -105,9 +105,31 @@ opts out. To switch one default stack off for yourself, put an entry with its `i
 `~/.agents/skills-map.json`. `start` adds one line naming the stack's skills.
 
 Every skill decision is traced to `~/.sdlc/trace.jsonl` (the refusal and each Skill call as they happen; Reads of a
-`SKILL.md`, how a library skill is loaded, are found in the session transcript at Stop, so no hook runs per Read; capped
-near 1 MB). `node <plugin-root>/hooks/sdlc.mjs trace [--all|<session>]` prints per session what was gated, what was loaded
+`SKILL.md`, how a library skill is loaded, are found in the session transcript at Stop, so no hook runs per Read). Past
+1 MB the file becomes `trace.1.jsonl` and a new one starts, so about two files of history are kept.
+`node <plugin-root>/hooks/sdlc.mjs trace [--all|<session>]` prints per session what was gated, what was loaded
 and how, and what was gated but never loaded: proof of what the agent decided, which a self-reported line cannot give.
+
+### The board
+
+`node <plugin-root>/hooks/sdlc.mjs board` writes `~/.sdlc/board.html` and prints its path. Open it in a browser. It is one
+file with no external request, and nothing runs in the background: run the command again for fresh numbers. It covers
+the last 14 days on this machine, compares the last 7 days with the 7 before, and filters by repo. It answers three
+questions:
+
+- **Are skills used?** For each skill: how often the hook gated it and how often the same agent then loaded it. It also
+  lists map entries that name a skill that is not installed, and skills you installed in the last 14 days that no map
+  names.
+- **Is review worth its cost?** For each round: the mode, the model it ran on, the reviewer's tokens and its findings
+  (must, should, minor). Tokens come from the reviewer's own transcript on Claude Code; findings come from the
+  `Counts:` line the reviewer ends with. A round on another host shows `—` for both.
+- **Is the plugin in the way?** Refusals by kind (`protect`, `secret`, `denyBash`, `approve`, `skill`, `testfix`,
+  `sdd`), how often verify blocked Stop and how long it ran, the after-edit check's time and pending count, and hook
+  errors.
+
+At most five suggestions sit at the top, each with the numbers behind it, for example "dataviz was gated 9 times and
+never loaded: trim it from the map or narrow its glob." The board suggests and never changes a file. The trace holds
+event kinds, skill names, numbers and repo folder names: no code, prompt, reply or absolute path.
 
 What happens in each situation (nothing below needs a per-repo setup beyond what is said):
 
@@ -120,7 +142,7 @@ What happens in each situation (nothing below needs a per-repo setup beyond what
 | A skill updated, moved or removed | Found by name on every edit; a skill no longer on disk is dropped silently, never suggested. |
 | A monorepo, or a parent folder of several repos | Stacks are detected per package folder; a skill is refused once per repo; session start from the parent names each child repo's stack. |
 | A subagent edits | It is a fresh context, so it is told once per skill like the main agent. |
-| The user cannot tell what was used | `sdlc.mjs trace`: gated, loaded (skill / read), gated but never loaded. A high "never loaded" rate means the map is noisy: trim it. |
+| The user cannot tell what was used | `sdlc.mjs trace`: gated, loaded (skill / read), gated but never loaded. A high "never loaded" rate means the map is noisy: trim it. `sdlc.mjs board` shows the same across sessions and repos, week against week. |
 
 `models` maps a subagent type to the model it runs on. On Claude Code the guard hook rewrites every `Agent` call
 that names that type, so the choice holds on every machine instead of depending on the agent passing `model`.

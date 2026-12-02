@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sdlc board</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: #fcfcfb; --ink: #0b0b0b; --soft: #52514e; --line: #e1e0d9; --wash: #f2f1ec;
+  --good: #006300; --warn: #7a4f00; --bad: #b02a2a;
+  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  font-variant-numeric: tabular-nums;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #1a1a19; --ink: #ecebe6; --soft: #c3c2b7; --line: #383835; --wash: #232321; --good: #3fbf3f; --warn: #fab219; --bad: #ff8a80; }
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; padding: 16px; max-width: 72rem; background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
+h1 { font-size: 1.15rem; margin: 0; }
+h2 { font-size: 1rem; margin: 0 0 .5rem; }
+h3 { font-size: .9rem; margin: 1rem 0 .25rem; color: var(--soft); font-weight: normal; }
+header { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: baseline; margin-bottom: 1rem; }
+header p { margin: 0; color: var(--soft); }
+section { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 0 0 12px; }
+label { display: flex; gap: .5rem; align-items: center; min-width: 0; max-width: 100%; }
+label select { max-width: 100%; min-width: 0; text-overflow: ellipsis; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; min-height: 32px; }
+:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+ol, ul { margin: 0; padding-left: 1.5rem; }
+li + li { margin-top: .25rem; }
+.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 8px; margin: 0; }
+.kpis div { border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+.kpis dt { color: var(--soft); }
+.kpis dd { margin: 0; font-size: 1.25rem; }
+.kpis small { display: block; color: var(--soft); font-size: .8rem; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+caption { text-align: left; color: var(--soft); padding-bottom: .25rem; }
+th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th[scope=col] { color: var(--soft); font-weight: normal; }
+.n { text-align: right; }
+td.name, th.name { white-space: normal; overflow-wrap: anywhere; min-width: 10rem; }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
+.muted { color: var(--soft); }
+details { border-bottom: 1px solid var(--line); }
+summary { cursor: pointer; padding: 10px 4px; min-height: 40px; overflow-wrap: anywhere; }
+@media (hover: hover) and (pointer: fine) { summary:hover { background: var(--wash); } }
+details > div { padding: 0 4px 12px 1.5rem; }
+details p { margin: .25rem 0; }
+footer { color: var(--soft); font-size: .85rem; }
+</style>
+</head>
+<body>
+<header>
+  <h1>sdlc board</h1>
+  <p id="windows"></p>
+  <label>repo <select id="repo"></select></label>
+  <p id="versions"></p>
+</header>
+<p id="empty" hidden>No trace yet. Work in a repo with the plugin, then run this again.</p>
+<main id="main" hidden>
+  <section aria-labelledby="h-sug"><h2 id="h-sug">Suggestions</h2><div id="sug"></div></section>
+  <section aria-labelledby="h-kpi"><h2 id="h-kpi">This week against last week</h2><dl class="kpis" id="kpi"></dl></section>
+  <section aria-labelledby="h-skills"><h2 id="h-skills">Skills: gated, then loaded? (14 days)</h2><div id="skills"></div></section>
+  <section aria-labelledby="h-review"><h2 id="h-review">Review: model, tokens, findings (14 days)</h2><div id="review"></div></section>
+  <section aria-labelledby="h-friction"><h2 id="h-friction">Friction: refusals, verify, after-edit check</h2><div id="friction"></div></section>
+  <section aria-labelledby="h-sessions"><h2 id="h-sessions">Sessions, newest first</h2><div id="sessions"></div></section>
+</main>
+<footer id="foot"></footer>
+<script type="application/json" id="data">/*DATA*/null</script>
+<script>
+"use strict"
+const D = JSON.parse(document.getElementById("data").textContent)
+const $ = (id) => document.getElementById(id)
+const h = (tag, attrs, ...kids) => {
+  const e = document.createElement(tag)
+  for (const [k, v] of Object.entries(attrs || {})) if (v != null) e.setAttribute(k, v)
+  for (const k of kids.flat()) if (k != null) e.append(k instanceof Node ? k : String(k))
+  return e
+}
+const dash = "—"
+const num = (x) => (x == null ? dash : typeof x === "number" ? x.toLocaleString("en-US") : String(x))
+const sec = (x) => (x == null ? dash : x >= 3600 ? `${(x / 3600).toFixed(1)} h` : x >= 120 ? `${Math.round(x / 60)} min` : `${x} s`)
+const pad = (n) => String(n).padStart(2, "0")
+const day = (t) => { const d = new Date(t); return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}` }
+const when = (t) => { const d = new Date(t.length === 16 ? t + "Z" : t); return `${day(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
+const mins = (a, b) => { const m = Math.round((Date.parse(b + "Z") - Date.parse(a + "Z")) / 60000); return m < 60 ? `${m} min` : `${(m / 60).toFixed(1)} h` }
+// The change from last week, with its sign spelled out; colour only where the direction has a meaning.
+const change = (now, last, better, unit = "") => {
+  if (last == null || now == null) return h("small", null, `last week ${dash}`)
+  const d = now - last
+  const word = d === 0 ? "same" : `${d > 0 ? "▲" : "▼"}${Math.abs(d).toLocaleString("en-US")}`
+  const cls = d === 0 || !better ? null : (d > 0) === (better === "up") ? "good" : "bad"
+  return h("small", null, `last week ${num(last)}${unit}, `, h("span", { class: cls }, word + (d ? unit : "")))
+}
+const table = (caption, cols, rows, empty) => {
+  if (!rows.length) return h("p", { class: "muted" }, empty)
+  const id = `t${Math.random().toString(36).slice(2, 8)}`
+  return h("div", { class: "scroll", tabindex: "0", role: "region", "aria-labelledby": id },
+    h("table", null, h("caption", { id }, caption),
+      h("thead", null, h("tr", null, cols.map((c) => h("th", { scope: "col", class: c.cls }, c.label)))),
+      h("tbody", null, rows.map((r) => h("tr", null, r.map((v, i) => i === 0
+        ? h("th", { scope: "row", class: cols[0].cls }, v)
+        : h("td", { class: cols[i].cls }, v)))))))
+}
+const N = (label) => ({ label, cls: "n" })
+const NAME = (label) => ({ label, cls: "name" })
+const both = (pair) => pair.map(num).join(" / ")
+
+function render(key) {
+  const v = D.byRepo[key] || D.byRepo.all
+  $("sug").replaceChildren(v.suggestions.length
+    ? h("ol", null, v.suggestions.map((s) => h("li", null, s)))
+    : h("p", { class: "muted" }, "No suggestions: nothing crossed a threshold."))
+
+  const k = v.kpi
+  const tiles = [["sessions", k.sessions], ["gated then loaded", k.gatedPct, "up", "%"], ["review rounds", k.reviews],
+    ["reviewer tokens", k.tokens], ["refusals", k.refusals, "down"], ["verify blocked Stop", k.blocks, "down"], ["hook errors", k.errors, "down"]]
+  $("kpi").replaceChildren(...tiles.map(([label, [now, last], better, unit]) => {
+    const bad = better === "down" && label === "hook errors" && now > 0
+    return h("div", null, h("dt", null, label), h("dd", { class: bad ? "bad" : null }, now == null ? dash : num(now) + (unit || "")), change(now, last, better, unit))
+  }))
+
+  $("skills").replaceChildren(
+    table("Per skill: gated by the hook, then loaded by the same agent", [NAME("skill"), N("gated"), N("loaded after"), N("never loaded")],
+      v.skills.map((s) => [s.skill, num(s.gated), num(s.loaded), h("span", { class: s.never && !s.loaded ? "warn" : null }, num(s.never))]), "No skill was gated in these 14 days."),
+    h("h3", null, "Maps that name a skill that is not installed"),
+    v.missing.length ? h("ul", null, v.missing.map((m) => h("li", null, h("span", { class: "bad" }, "! "), `${m.skill} (${m.where.join(", ")})`))) : h("p", { class: "muted" }, "None."),
+    h("h3", null, "Skills installed in the last 14 days that no map names"),
+    v.fresh.length ? h("p", null, v.fresh.join(", ")) : h("p", { class: "muted" }, "None."))
+
+  const r = v.review
+  $("review").replaceChildren(
+    table("Mean per round, by round type and the model it ran on", [NAME("mode / model"), N("rounds"), N("tokens"), N("lines"), N("must"), N("should"), N("minor")],
+      r.summary.map((s) => [`${s.mode} / ${s.model}`, num(s.rounds), num(s.tokens), num(s.lines), num(s.must), num(s.should), num(s.minor)]), "No review round in these 14 days."),
+    r.rounds.length ? h("h3", null, `Rounds (newest ${r.rounds.length})`) : null,
+    r.rounds.length ? table("One row per reviewer run", [NAME("time"), NAME("repo"), N("mode"), N("model"), N("lines"), N("tokens"), N("time taken"), N("must / should / minor")],
+      r.rounds.map((x) => [when(x.t), x.repo || dash, x.mode, x.model, num(x.lines), num(x.tokens), x.ms == null ? dash : sec(Math.round(x.ms / 1000)),
+        [x.must, x.should, x.minor].map(num).join(" / ")]), "") : null,
+    h("p", { class: "muted" }, `Tokens: the context the reviewer ended with plus its last reply, from its own transcript. ${dash} means the run is unfinished, ran on another host, or predates 0.7.0.`))
+
+  const f = v.friction
+  const kinds = Object.entries(f.deny)
+  const stats = (s, extra) => (s ? [num(s.runs), num(s.fail), num(s[extra]), sec(s.p50), sec(s.p90)] : [dash, dash, dash, dash, dash])
+  $("friction").replaceChildren(
+    table("Refusals by kind: this week / last week", [NAME("kind"), N("count")], kinds.map(([kind, pair]) => [kind, both(pair)]), "No refusal in these 14 days."),
+    table("Verify at Stop", [NAME("week"), N("runs"), N("failed"), N("blocked Stop"), N("p50"), N("p90")],
+      [["this week", ...stats(f.verify[0], "blocked")], ["last week", ...stats(f.verify[1], "blocked")]], ""),
+    table("After-edit check", [NAME("week"), N("runs"), N("failed"), N("pending"), N("p50"), N("p90")],
+      [["this week", ...stats(f.check[0], "pending")], ["last week", ...stats(f.check[1], "pending")]], ""),
+    Object.keys(f.errors).length ? table("Hook errors by mode: this week / last week", [NAME("mode"), N("count")], Object.entries(f.errors).map(([m, pair]) => [h("span", { class: "bad" }, `! ${m}`), both(pair)]), "") : null)
+
+  $("sessions").replaceChildren(...(v.sessions.length ? v.sessions.map((id) => {
+    const s = D.sessions[id]
+    const d = s.details
+    const flags = [s.red ? h("span", { class: "bad" }, " ! verify red") : null, s.rounds3 ? h("span", { class: "warn" }, " ! 3 rounds") : null]
+    return h("details", null,
+      h("summary", null, [when(s.start), s.repo || dash, mins(s.start, s.end), `gated ${s.gated}, loaded ${s.loaded}`, `refused ${s.deny}`, `blocked ${s.blocks}`, `reviews ${s.reviews}`].join(" · "), flags),
+      h("div", null,
+        h("p", { class: "muted" }, `session ${s.id}`),
+        h("p", null, "never loaded: ", d.never.length ? d.never.join(", ") + (d.neverCount > d.never.length ? `, +${d.neverCount - d.never.length} more` : "") : "none"),
+        h("p", null, "refused: ", Object.entries(d.deny).map(([kind, n]) => `${kind} ${n}`).join(", ") || "none"),
+        h("p", null, `verify: ${d.verify.runs} run${d.verify.runs === 1 ? "" : "s"}, ${d.verify.fail} failed, ${d.verify.blocked} blocked Stop, p90 ${sec(d.verify.p90)}`),
+        d.reviews.length ? table("Reviews in this session", [NAME("mode"), N("model"), N("lines"), N("tokens"), N("must / should / minor")],
+          d.reviews.map((x) => [x.mode, x.model, num(x.lines), num(x.tokens), [x.must, x.should, x.minor].map(num).join(" / ")]), "") : null))
+  }) : [h("p", { class: "muted" }, "No session in these 14 days.")]))
+}
+
+const now = Date.parse(D.generated)
+const range = (from, to) => `${day(now - from * 864e5)} to ${day(now - to * 864e5)}`
+const last = !D.lastKnown ? `last week: no data (${D.since ? `0.7.0 data starts ${day(D.since)}` : "no session has started on 0.7.0 yet"})`
+  : D.partial ? `last week ${range(14, 7)}: partial (0.7.0 data starts ${day(D.since)})` : `last week ${range(14, 7)}`
+$("windows").textContent = `this week ${range(7, 0)}, ${last}`
+$("versions").textContent = D.versions.length ? `plugin ${D.versions.map((x, i) => (i ? `${x.v} from ${day(x.from)}` : x.v)).join(", ")}${D.versions.length > 1 ? " (the weeks span a release)" : ""}` : ""
+$("repo").replaceChildren(...["all", ...D.repos].map((r) => h("option", { value: r }, r)))
+$("repo").addEventListener("change", (e) => render(e.target.value))
+$("foot").textContent = `Generated ${when(D.generated)}. Data from ${D.starts ? when(D.starts) : dash}.${D.bad ? ` ${D.bad} unreadable trace lines skipped.` : ""} Rerun: ${D.cmd}`
+if (D.starts) { $("main").hidden = false; render("all") } else $("empty").hidden = false
+</script>
+</body>
+</html>

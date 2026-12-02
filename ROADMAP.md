@@ -86,6 +86,13 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [x] A test that two sessions keep separate loaded state (R1 Minor 3).
 - [x] A Skill call from a cwd outside any sdlc repo is not recorded, so the gate asks once more (R2 Minor). Ruling (0.5.3): kept. Recording there would write a seen file for every session on the machine (R1-2); the effect is one extra suggestion after an edit (0.5.12).
 - [ ] Capture Gemini and Antigravity skill activation payloads if repeated suggestions become noisy.
+- [x] 0.7.0: `sdlc.mjs board` writes one self-contained page (`~/.sdlc/board.html`): skill follow rate, review cost and
+  findings per round and model, refusals by kind, verify and after-edit check time, hook errors, week against week, by
+  repo, with up to five suggestions. New trace events (`start`, `deny`, `check`, `verify`, `reviewed`, `error`), a
+  `repo` field on every line, rotation to `trace.1.jsonl`, and the reviewer's `Counts:` line. docs/work/2026-12-03-sdlc-board.
+- [ ] Board, later: tokens for subagents other than the reviewer; cost in money; a statusline; per-repo health; history
+  beyond the two trace files.
+- [ ] Board: findings for rounds on Codex, Gemini and Antigravity (no subagent transcript to read there).
 - [x] 0.6.2: the reviewer model follows the round: R1 and any follow-up over 60 changed code lines (or on a risky path) on opus, a smaller scoped follow-up on sonnet; `review` trace events record mode, model and lines so the tiers can be compared. Open: after ~10 reviews, compare findings per tier before moving the 60.
 - [x] 0.6.1: the hook script now runs when reached through a symlink or junction (Antigravity links its plugin folder into the Claude cache); before, `main` was skipped there and no Antigravity hook did anything.
 - [x] 0.6.0: skill routing by stack for repos without an sdlc.json `skills` list, and a skill trace with `sdlc trace`. Open: Antigravity has no Read hook (only Skill and gate events); measure the gate's follow rate from the trace after a week of use.

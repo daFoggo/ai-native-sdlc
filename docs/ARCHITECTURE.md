@@ -27,6 +27,14 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 | **Safety** (damage that is hard to undo) | secrets, `protect`, `denyBash`, fix-mode tests | Always block, in every permission mode |
 | **Human gate** | `approve` | Ask through the host's prompt; silent when the user chose `bypassPermissions` |
 | **Skill guidance** | `skills` mappings and rule cards | The first edit of a mapped file is refused once, all unloaded skills in one message; the retry passes. Once per repo, skill and agent, and silent when that once cannot be recorded. Files written outside the file tools get the list as advice after the write. Disabled skills are omitted. A repo with no `skills` list is routed by `hooks/stacks.json` (manifest markers to skills that exist on disk, user override in `~/.agents/skills-map.json`). Every gate and load is traced to `~/.sdlc/trace.jsonl`; `sdlc.mjs trace` reports gated-but-never-loaded skills. |
+
+**The trace (0.7.0).** Each event is one `appendFileSync` inside `trace()`, which never throws; no event adds a hook or
+a process. Every line carries `repo`, the folder name of the git root found by walking up for `.git`. Events:
+`start` (plugin version), `gate`, `load`, `deny` (kind), `check` and `verify` (ms, result, and for verify whether it
+blocked Stop), `review` (dispatch: mode, planned model, lines, tool_use id), `reviewed` (the Stop scan reads
+`subagents/agent-<id>.meta.json` and its transcript: model as run, tokens, ms, counts), and `error` (the hook's own
+catch). Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both. `hooks/board.mjs` builds the board
+and is imported only by the `board` mode, so the hooks never parse it.
 | **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending, including a dependency this machine cannot build. Files already dirty at session start do not count. |
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
@@ -40,7 +48,8 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 - **Review depth follows the round.** R1 runs on opus. A scoped follow-up that only checks named fixes (at most 60
   changed code lines, no risky path) runs on sonnet; anything bigger or unmeasurable stays on opus, because a follow-up
   that carries new logic is a full review of that logic (R2 of 0.6.0 found a real defect in code added after R1). The
-  `review` trace events let the owner compare the tiers' findings before moving the line.
+  `review` and `reviewed` trace events, shown side by side on the board, let the owner compare the tiers' tokens and
+  findings before moving the line.
 - **Text the agent re-reads every session is short.** The start line, the skill and the deny reasons are budgeted
   like code: a new sentence must remove a wasted turn somewhere.
 

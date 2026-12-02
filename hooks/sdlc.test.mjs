@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, scanTranscript, start, traceReport, verify } from "./sdlc.mjs"
+import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, verify } from "./sdlc.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 
@@ -316,7 +316,7 @@ test("secrets: an edit that writes a key into a tracked file is denied; a gitign
 
 test("approve gates ask instead of deny; Codex, which cannot ask from a hook, denies with the route", () => {
   const root = repo({ approve: [{ glob: "db/migrations/**", reason: "migrations need a change ticket" }, { pattern: "deploy.*prod", reason: "release manager signs off" }] })
-  assert.deepEqual(guard(edit(root, "db/migrations/1.sql")), { decision: "ask", reason: "Needs approval (sdlc.json): migrations need a change ticket" })
+  assert.deepEqual(guard(edit(root, "db/migrations/1.sql")), { decision: "ask", kind: "approve", reason: "Needs approval (sdlc.json): migrations need a change ticket" })
   assert.equal(guard({ tool_name: "Bash", tool_input: { command: "make deploy env=prod" }, cwd: root }).decision, "ask")
   const out = HOSTS.codex.guard({ decision: "ask", reason: "x" }).json.hookSpecificOutput
   assert.equal(out.permissionDecision, "deny")
@@ -387,7 +387,7 @@ test("approve preview failures and timeouts never throw or downgrade ask, and by
   assert.match(slowRes.reason, /Needs approval \(sdlc\.json\): check timeout\nPreview unavailable \(command timed out\)/)
 
   const bypassRes = guard({ tool_name: "Bash", tool_input: { command: "bypass-preview" }, cwd: root, permission_mode: "bypassPermissions" })
-  assert.deepEqual(bypassRes, { decision: "ask", reason: "Needs approval (sdlc.json): check bypass" })
+  assert.deepEqual(bypassRes, { decision: "ask", kind: "approve", reason: "Needs approval (sdlc.json): check bypass" })
   assert.equal(existsSync(marker), false)
 })
 
@@ -1286,4 +1286,139 @@ test("reviewer model: several packages add up; a quoted mode does not change the
 test("reviewer model: a package named twice is counted once", () => {
   const a = pkgFile(" src/a.mjs | 40 +++\n 1 file changed")
   assert.equal(reviewAgent(repo({}), `Review package: ${a}\nsee ${a}\nmode: scoped`, "opus").updatedInput.model, "sonnet")
+})
+
+// ---- 0.7.0 events: repo on every line, refusals, check and verify runs, rotation, reviewer results -------------
+const events = (home) => readTrace(home).events
+const homeFor = () => {
+  const home = mkdtempSync(join(BASE, "home-"))
+  process.env.SDLC_HOME = home
+  return home
+}
+const hook = (home, mode, payload) =>
+  spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(payload), encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+
+test("trace: every event names its repo, and load carries no absolute path", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  r.edit("src/app/index.tsx")
+  r.skill("expo-router")
+  const tf = join(r.home, "t.jsonl")
+  writeFileSync(tf, JSON.stringify({ sessionId: r.session, message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(r.home, ".agents/skills-library/expo-router/SKILL.md") } }] } }) + "\n")
+  scanTranscript({ transcript_path: tf, session_id: r.session, cwd: r.root })
+  const ev = r.trace()
+  assert.deepEqual(ev.map((e) => e.ev), ["gate", "load", "load"])
+  for (const e of ev) {
+    assert.equal(e.repo, basename(r.root), JSON.stringify(e))
+    assert.equal(e.path, undefined)
+  }
+})
+
+test("trace: refusals are traced by kind", () => {
+  const home = homeFor()
+  const key = "AKIA" + "ABCDEFGHIJKLMNOP"
+  const root = repo({ protect: [{ glob: "v/**", reason: "vendored" }], denyBash: [{ pattern: "rm -rf", reason: "no" }], approve: [{ glob: "db/**", reason: "ticket" }], tests: ["**/*.test.js"] })
+  const call = (p) => hook(home, "guard", { session_id: "k", ...p })
+  call(edit(root, "v/a.ts"))
+  call(edit(root, "src/a.ts", { new_string: `k = "${key}"` }))
+  call({ tool_name: "Bash", tool_input: { command: "rm -rf build" }, cwd: root })
+  call(edit(root, "db/1.sql"))
+  call({ tool_name: "Skill", tool_input: { skill: "superpowers:subagent-driven-development" }, cwd: root })
+  writeFileSync(join(root, ".git", "sdlc-fix-mode"), "x")
+  call(edit(root, "a.test.js"))
+  call(edit(root, "src/ok.ts")) // allowed: no event
+  const kinds = events(home).filter((e) => e.ev === "deny")
+  assert.deepEqual(kinds.map((e) => e.kind), ["protect", "secret", "denyBash", "approve", "sdd", "testfix"])
+  assert.ok(kinds.every((e) => e.repo === basename(root) && e.session === "k"))
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  hook(r.home, "guard", { tool_name: "Edit", tool_input: { file_path: join(r.root, "src/app/index.tsx"), old_string: "a", new_string: "b" }, cwd: r.root, session_id: "k2" })
+  assert.deepEqual(r.trace().filter((e) => e.ev === "deny").map((e) => e.kind), ["skill"])
+})
+
+test("trace: verify and check runs carry ms and result; a blocking verify says so", () => {
+  const home = homeFor()
+  const root = repo({ check: [{ glob: "*.js", run: "node --check {file}" }], verify: "exit 1" })
+  writeFileSync(join(root, "a.js"), "let a = 1\n")
+  check({ ...edit(root, "a.js"), session_id: "vc" })
+  check({ ...edit(root, "a.md"), session_id: "vc" }) // no check command matches: no event
+  verify({ session_id: "vc", cwd: root }, join(BASE, `state-vc-${process.pid}.json`))
+  const ev = events(home).filter((e) => e.ev === "check" || e.ev === "verify")
+  assert.deepEqual(ev.map((e) => [e.ev, e.result, e.blocked, e.repo]), [["check", "ok", undefined, basename(root)], ["verify", "fail", true, basename(root)]])
+  assert.ok(ev.every((e) => Number.isInteger(e.ms) && e.ms >= 0))
+})
+
+test("trace: start records the plugin version and the repo; state keeps the repo root", () => {
+  const home = homeFor()
+  const root = repo({})
+  start({ cwd: root, session_id: "st" })
+  const v = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+  assert.deepEqual(events(home).map((e) => [e.ev, e.v, e.repo]), [["start", v, basename(root)]])
+  assert.equal(JSON.parse(readFileSync(join(home, ".sdlc/state.json"), "utf8")).repos[basename(root)], root)
+})
+
+test("trace: past 1 MB the file rotates and both halves are read", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  mkdirSync(join(r.home, ".sdlc"), { recursive: true })
+  const line = JSON.stringify({ t: "2026-12-01T00:00:00.000Z", ev: "load", skill: "x".repeat(200), session: "old" }) + "\n"
+  const n = Math.ceil(1_000_001 / line.length)
+  writeFileSync(join(r.home, ".sdlc/trace.jsonl"), line.repeat(n) + "{cut\n")
+  r.skill("expo-router")
+  assert.ok(existsSync(join(r.home, ".sdlc/trace.1.jsonl")))
+  r.skill("expo-router")
+  const { events: ev, bad } = readTrace(r.home)
+  assert.equal(ev.length, n + 2)
+  assert.equal(bad, 1)
+})
+
+test("trace: a hook that throws records an error event", () => {
+  const home = homeFor()
+  const root = repo({})
+  writeFileSync(join(root, ".claude", "sdlc.local.json"), "{ broken,")
+  hook(home, "guard", edit(root, "a.ts"))
+  assert.deepEqual(events(home).filter((e) => e.ev === "error").map((e) => e.mode), ["guard"])
+})
+
+test("trace: a finished reviewer's tokens, model and counts are recorded once", () => {
+  const home = homeFor()
+  const root = repo({})
+  const tf = join(home, "s1.jsonl")
+  writeFileSync(tf, "")
+  const sub = join(home, "s1", "subagents")
+  mkdirSync(sub, { recursive: true })
+  const msg = (t, text, model = "claude-sonnet-5-5") => JSON.stringify({ type: "assistant", timestamp: t, message: { model, usage: { input_tokens: 2, cache_creation_input_tokens: 625, cache_read_input_tokens: 35524, output_tokens: 981 }, content: [{ type: "text", text }] } })
+  const agent = (id, meta, lines) => {
+    writeFileSync(join(sub, `agent-${id}.meta.json`), JSON.stringify(meta))
+    writeFileSync(join(sub, `agent-${id}.jsonl`), lines.join("\n") + "\n")
+  }
+  agent("a1", { agentType: "sdlc:reviewer", finished: true, toolUseId: "toolu_1" }, [msg("2026-12-03T10:00:00.000Z", "reading"), msg("2026-12-03T10:01:30.000Z", "Verdict: fix 1\nCounts: must=1 should=2 minor=0")])
+  agent("a2", { agentType: "sdlc:reviewer", finished: true, toolUseId: "toolu_2" }, [msg("2026-12-03T10:00:00.000Z", "Verdict: ship", "claude-opus-5-5")])
+  agent("a3", { agentType: "sdlc:reviewer", finished: false, toolUseId: "toolu_3" }, [msg("2026-12-03T10:00:00.000Z", "x")])
+  agent("a4", { agentType: "scout", finished: true, toolUseId: "toolu_4" }, [msg("2026-12-03T10:00:00.000Z", "x")])
+  // Claude Code 2.1.330 often ends a subagent with a SubagentHandback tool call instead of text (shape from a real transcript)
+  const handback = JSON.stringify({ type: "assistant", timestamp: "2026-12-03T10:02:00.000Z", message: { id: "m5", model: "claude-opus-5-5", usage: { input_tokens: 2, cache_creation_input_tokens: 630, cache_read_input_tokens: 50370, output_tokens: 1203 },
+    content: [{ type: "tool_use", id: "toolu_x", name: "SubagentHandback", input: { message: "Verdict: fix 1\n\nNot checked: x\n\nCounts: must=0 should=1 minor=4" }, caller: { type: "direct" } }] } })
+  agent("a5", { agentType: "sdlc:reviewer", finished: true, toolUseId: "toolu_5" }, [msg("2026-12-03T10:00:00.000Z", "reading"), handback])
+  scanTranscript({ transcript_path: tf, session_id: "s1", cwd: root })
+  scanTranscript({ transcript_path: tf, session_id: "s1", cwd: root })
+  const got = events(home).filter((e) => e.ev === "reviewed").sort((a, b) => a.id.localeCompare(b.id))
+  assert.deepEqual(got.map(({ t, session, ...rest }) => rest), [
+    { ev: "reviewed", id: "toolu_1", model: "claude-sonnet-5-5", tokens: 37132, ms: 90000, must: 1, should: 2, minor: 0, repo: basename(root) },
+    { ev: "reviewed", id: "toolu_2", model: "claude-opus-5-5", tokens: 37132, ms: 0, must: null, should: null, minor: null, repo: basename(root) },
+    { ev: "reviewed", id: "toolu_5", model: "claude-opus-5-5", tokens: 52205, ms: 120000, must: 0, should: 1, minor: 4, repo: basename(root) },
+  ])
+})
+
+test("trace: the report picks the newest session with skill events, not one with only start or verify lines", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  r.edit("src/app/index.tsx")
+  start({ cwd: r.root, session_id: "later-start-only" })
+  const report = traceReport()
+  assert.match(report, new RegExp(`session ${r.session}`))
+  assert.doesNotMatch(report, /later-start-only/)
+  assert.match(traceReport({ all: true }), /all sessions: 1,/)
+})
+
+test("trace: the review dispatch carries its tool_use id", () => {
+  const home = homeFor()
+  guard({ tool_name: "Agent", tool_use_id: "toolu_9", tool_input: { prompt: "mode: full", description: "d", subagent_type: "sdlc:reviewer" }, cwd: repo({}) })
+  assert.equal(events(home).find((e) => e.ev === "review").id, "toolu_9")
 })

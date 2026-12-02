@@ -11,6 +11,7 @@
 //   trace [--all|id]      print what skills were gated and loaded, per session (Reads of SKILL.md come from the Stop scan)
 //   skills                list installed skills that no stack map names
 //   fix on|off            mark the repo as fixing a bug: tests become read-only until `fix off`
+//   board                 write ~/.sdlc/board.html from the trace (hooks/board.mjs) and print its path
 // Usage: node sdlc.mjs <mode> [host]. Hosts: claude (also Codex, which speaks the same JSON), gemini, antigravity.
 // A repo opts in with .agents/sdlc.json or .claude/sdlc.json (machine-only overrides in sdlc.local.json beside it).
 // Without one the process modes exit 0 and print nothing. Skill routing by stack (hooks/stacks.json) and the skill trace
@@ -18,7 +19,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -26,7 +27,7 @@ import { fileURLToPath } from "node:url"
 import { configDir, loadConfig, matchingRules } from "../skills/sdlc/scripts/review-package.mjs"
 
 // Paths in messages, globs and git commands use "/" on every OS (Windows' relative() gives "\").
-const userHome = () => process.env.SDLC_HOME || homedir() // SDLC_HOME: tests and sandboxes
+export const userHome = () => process.env.SDLC_HOME || homedir() // SDLC_HOME: tests and sandboxes
 const posixRelative = (from, to) => relative(from, to).replaceAll("\\", "/")
 
 const CHECK_BUDGET_MS = 15000 // Shared by all file checks from one edit or bulk tool call.
@@ -41,6 +42,19 @@ export function findRoot(start) {
 }
 
 export { loadConfig }
+
+/** The folder name of the git repo holding `dir`, or null: walks up for `.git` (no git process). Trace lines name
+ *  repos this way, never by absolute path. */
+export function repoOf(dir) {
+  try {
+    for (let d = resolve(dir); ; d = dirname(d)) {
+      if (existsSync(join(d, ".git"))) return basename(d)
+      if (dirname(d) === d) return null
+    }
+  } catch {
+    return null
+  }
+}
 
 const matches = (rel, globs) => [globs].flat().some((g) => matchesGlob(rel, g))
 
@@ -248,7 +262,7 @@ function reviewerModel(e, roots, configs, pinned) {
         ? ["sonnet", `a scoped round of ${lines} changed code lines (limit ${limit}), no risky path`]
         : ["opus", readable ? `a scoped round of ${lines} changed code lines or a risky path: opus` : "no readable package: opus"]
   }
-  trace({ ev: "review", mode, model: pinned ?? result[0], lines, pinned: Boolean(pinned) || undefined, session: e.session })
+  trace({ ev: "review", mode, model: pinned ?? result[0], lines, pinned: Boolean(pinned) || undefined, id: e.toolUse === "x" ? undefined : e.toolUse, session: e.session, repo: repoOf(e.cwd) })
   return pinned ? [pinned, "sdlc.json"] : result
 }
 
@@ -263,6 +277,7 @@ function guardDispatch(e) {
     if (roots.some((r, i) => laneLPlan(r, configs[i]))) return null
     return {
       decision: "deny",
+      kind: "sdd",
       reason:
         "sdlc: build is inline unless the change is lane L with a saved plan.md (none written in the last day) or sdlc.json providers.build names subagent-driven-development. Work the plan here; the review is the sdlc loop. " +
         "A subagent per task re-reads the code and the startup context for every task.",
@@ -310,17 +325,17 @@ export function guard(input) {
   if (e.tool === "Skill" && typeof e.ti.skill === "string" && (rootsFor(e.cwd).length || inStackMap(bareSkill(e.ti.skill)))) {
     for (const name of new Set([e.ti.skill, bareSkill(e.ti.skill)])) seenOnce(e.session, `skill:${e.agent}:${name}`)
   }
-  if (e.tool === "Skill" && typeof e.ti.skill === "string") trace({ ev: "load", via: "skill", skill: e.ti.skill, session: e.session, agent: e.agent })
+  if (e.tool === "Skill" && typeof e.ti.skill === "string") trace({ ev: "load", via: "skill", skill: e.ti.skill, session: e.session, agent: e.agent, repo: repoOf(e.cwd) })
   if (e.tool === "Skill" || e.tool === "Agent" || e.tool === "Task") return guardDispatch(e)
   if (e.shell) {
     // From a multi-repo parent folder the command may `cd` into any child repo: apply all of theirs.
     const entries = shellRoots(e.cwd, e.command).map((root) => ({ root, config: loadConfig(root) }))
     const runCmd = runnable(e.command)
     const ban = entries.flatMap(({ config }) => config.denyBash ?? []).find((b) => new RegExp(b.pattern).test(runCmd))
-    if (ban) return { decision: "deny", reason: `Blocked by sdlc.json: ${ban.reason}` }
+    if (ban) return { decision: "deny", kind: "denyBash", reason: `Blocked by sdlc.json: ${ban.reason}` }
     for (const { root, config } of entries) {
       const gate = (config.approve ?? []).find((a) => a.pattern && new RegExp(a.pattern).test(runCmd))
-      if (gate) return { decision: "ask", reason: approvalReason(gate, root, config, input) }
+      if (gate) return { decision: "ask", kind: "approve", reason: approvalReason(gate, root, config, input) }
     }
     return null
   }
@@ -330,28 +345,30 @@ export function guard(input) {
     const config = loadConfig(root)
     const rel = posixRelative(root, abs)
     const p = (config.protect ?? []).find((x) => matches(rel, x.glob))
-    if (p) return { decision: "deny", reason: `${rel} is protected: ${p.reason}` }
+    if (p) return { decision: "deny", kind: "protect", reason: `${rel} is protected: ${p.reason}` }
     if (existsSync(fixFlag(root)) && matches(rel, config.tests ?? []))
       return {
         decision: "deny",
+        kind: "testfix",
         reason: `Fix mode: ${rel} is a test. Fix the code, not the test. If the test itself is wrong, say so and ask; the user ends fix mode with \`sdlc fix off\`.`,
       }
     const secret = config.secrets !== false && !gitIgnored(root, abs) && findSecret(newContent(e.ti))
     if (secret)
       return {
         decision: "deny",
+        kind: "secret",
         reason: `This edit would put ${secret} into ${rel}, a tracked file. Read it from the environment or a gitignored file instead.`,
       }
     const gate = (config.approve ?? []).find((a) => a.glob && matches(rel, a.glob))
-    if (gate) return { decision: "ask", reason: approvalReason(gate, root, config, input) }
+    if (gate) return { decision: "ask", kind: "approve", reason: approvalReason(gate, root, config, input) }
   }
   return skillGate(e, input) // last, so a real block above is never hidden behind a nudge
 }
 
-const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
+export const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
 // The one reader of `skills`: a malformed entry is dropped (start reports the shape), never thrown in a hook.
 const isGlob = (g) => typeof g === "string" || (Array.isArray(g) && g.length > 0 && g.every((x) => typeof x === "string"))
-const skillMap = (c) => (Array.isArray(c.skills) ? c.skills.filter((s) => isGlob(s?.glob) && typeof s?.skill === "string") : [])
+export const skillMap = (c) => (Array.isArray(c.skills) ? c.skills.filter((s) => isGlob(s?.glob) && typeof s?.skill === "string") : [])
 
 /** Skills a Claude Code settings layer turns off (`skillOverrides: { name: "off" }`), later layers winning: a
  *  mapping to one can never be satisfied, so suggestions omit it and `start` reports it.
@@ -382,7 +399,7 @@ const readList = (f) => {
   }
 }
 /** Shipped defaults, replaced by id from the user's `~/.agents/skills-map.json` (same shape). */
-function loadStacks() {
+export function loadStacks() {
   const byId = new Map()
   for (const s of [...readList(STACKS_FILE), ...readList(join(userHome(), ".agents", "skills-map.json"))])
     if (typeof s?.id === "string" && Array.isArray(s.when) && Array.isArray(s.skills)) byId.set(s.id, s)
@@ -512,9 +529,10 @@ function skillGate(e, input = {}) {
   found = found.filter((f) => !read.has(bareSkill(f.skill)))
   if (!found.length) return null
   const paths = found.filter((f) => f.local).map((f) => (isAbsolute(f.local) ? f.local : join(f.root, f.local)))
-  trace({ ev: "gate", skills: found.map((f) => f.skill), file: hits[0].rel, session: e.session, agent: e.agent })
+  trace({ ev: "gate", skills: found.map((f) => f.skill), file: hits[0].rel, session: e.session, agent: e.agent, repo: repoOf(hits[0].root) })
   return {
     decision: "deny",
+    kind: "skill",
     reason: `sdlc.json or the stack map names skills for the files of this edit that this agent has not loaded: ${found.map((f) => `\`${f.skill}\``).join(", ")}. ` +
       (paths.length ? `If the Skill tool does not list one, Read its SKILL.md instead: ${paths.join(", ")}. ` : "") +
       "Load each one that applies, or say in one line why it does not, then retry the same edit: it passes.",
@@ -524,16 +542,41 @@ function skillGate(e, input = {}) {
 // ---- trace: which skills were gated and which were actually loaded ----------------------------------
 
 const traceFile = () => join(userHome(), ".sdlc", "trace.jsonl")
-const TRACE_MAX = 1_000_000 // bytes; past it the oldest half is dropped
+const TRACE_MAX = 1_000_000 // bytes; past it the file becomes trace.1.jsonl (replacing the older one) and a new one starts
 
-/** One JSON line per skill decision. Never throws: a trace that cannot be written must not touch the session. */
-function trace(ev) {
+/** One JSON line per event. Never throws: a trace that cannot be written must not touch the session. */
+export function trace(ev) {
   try {
     const f = traceFile()
     mkdirSync(dirname(f), { recursive: true })
     appendFileSync(f, `${JSON.stringify({ t: new Date().toISOString(), ...ev })}\n`)
-    if (statSync(f).size > TRACE_MAX) writeFileSync(f, readFileSync(f, "utf8").split("\n").slice(-2000).join("\n"))
+    if (statSync(f).size > TRACE_MAX) renameSync(f, f.replace(/\.jsonl$/, ".1.jsonl"))
   } catch {}
+}
+
+/** Both trace files, older first. `bad`: non-empty lines that are not a JSON object (a write cut off by a killed hook). */
+export function readTrace(home = userHome()) {
+  const events = []
+  let bad = 0
+  for (const name of ["trace.1.jsonl", "trace.jsonl"]) {
+    let text
+    try {
+      text = readFileSync(join(home, ".sdlc", name), "utf8")
+    } catch {
+      continue // not written yet
+    }
+    for (const l of text.split("\n")) {
+      if (!l.trim()) continue
+      try {
+        const o = JSON.parse(l)
+        if (o && typeof o === "object" && !Array.isArray(o)) events.push(o)
+        else bad++
+      } catch {
+        bad++
+      }
+    }
+  }
+  return { events, bad }
 }
 
 const SKILL_READ = /(^|[\\/])SKILL\.md$/i
@@ -550,7 +593,7 @@ function skillReads(text) {
     }
     for (const blk of Array.isArray(o.message?.content) ? o.message.content : []) {
       const p = blk?.type === "tool_use" && blk.name === "Read" ? blk.input?.file_path : null
-      if (typeof p === "string" && SKILL_READ.test(p)) out.push({ skill: basename(dirname(p)), path: p, agent: o.agentId ?? "main", session: o.sessionId })
+      if (typeof p === "string" && SKILL_READ.test(p)) out.push({ skill: basename(dirname(p)), agent: o.agentId ?? "main", session: o.sessionId })
     }
   }
   return out
@@ -584,7 +627,8 @@ const transcriptFiles = (file) => {
 export function scanTranscript(input) {
   const file = input.transcript_path
   if (typeof file !== "string") return
-  const session = normalize(input).session
+  const { session, cwd } = normalize(input)
+  const repo = repoOf(cwd)
   for (const f of transcriptFiles(file)) {
     try {
       const mark = join(tmpdir(), `sdlc-scan-${createHash("sha1").update(f).digest("hex").slice(0, 12)}`)
@@ -593,9 +637,52 @@ export function scanTranscript(input) {
         from = Number(readFileSync(mark, "utf8")) || 0
       } catch {}
       const [text, used] = tailText(f, from)
-      for (const r of skillReads(text)) trace({ ev: "load", via: "read", skill: r.skill, path: r.path, session: r.session ?? session, agent: r.agent })
+      for (const r of skillReads(text)) trace({ ev: "load", via: "read", skill: r.skill, session: r.session ?? session, agent: r.agent, repo })
       writeFileSync(mark, String(used))
     } catch {} // a transcript we cannot read costs only the trace
+  }
+  reviewerResults(file, session, repo)
+}
+
+/** Each finished sdlc:reviewer of the session, once: the model it ran on, its tokens (the context it ended with plus its
+ *  last reply), how long it ran, and its `Counts:` line. Claude Code writes subagents/agent-<id>.meta.json beside the
+ *  transcript; other hosts have none, and their reviews keep only the dispatch event. */
+function reviewerResults(file, session, repo) {
+  const sub = join(dirname(file), basename(file, ".jsonl"), "subagents")
+  let metas = []
+  try {
+    metas = readdirSync(sub).filter((f) => f.endsWith(".meta.json"))
+  } catch {} // no subagents
+  for (const m of metas) {
+    try {
+      const mark = join(tmpdir(), `sdlc-reviewed-${createHash("sha1").update(join(sub, m)).digest("hex").slice(0, 12)}`)
+      if (existsSync(mark)) continue
+      const meta = JSON.parse(readFileSync(join(sub, m), "utf8"))
+      if (meta?.agentType !== "sdlc:reviewer" || meta.finished !== true) continue
+      const lines = readFileSync(join(sub, m.replace(/\.meta\.json$/, ".jsonl")), "utf8").split("\n").flatMap((l) => {
+        try {
+          return [JSON.parse(l)]
+        } catch {
+          return []
+        }
+      })
+      const said = lines.filter((o) => o?.type === "assistant" && o.message)
+      const last = said.at(-1)?.message
+      if (!last) continue
+      // One reply is written as one line per content block: its text is every line with the same message id.
+      const reply = last.id ? said.filter((o) => o.message.id === last.id).map((o) => o.message) : [last]
+      // The reply is text, or (Claude Code 2.1.330 and later, about half of runs) a SubagentHandback tool call carrying it.
+      const text = reply.flatMap((msg) => (Array.isArray(msg.content) ? msg.content : []))
+        .map((b) => (b?.type === "text" ? b.text : b?.type === "tool_use" && b.name === "SubagentHandback" ? b.input?.message : null))
+        .filter((s) => typeof s === "string").join("\n")
+      const c = text.match(/Counts:\s*must=(\d+)\s+should=(\d+)\s+minor=(\d+)/)
+      const u = last.usage ?? {}
+      const tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].reduce((n, k) => n + (Number(u[k]) || 0), 0)
+      const ts = lines.map((o) => Date.parse(o?.timestamp)).filter(Number.isFinite)
+      trace({ ev: "reviewed", id: meta.toolUseId, model: last.model, tokens: tokens || null, ms: ts.length ? ts.at(-1) - ts[0] : null,
+        must: c ? Number(c[1]) : null, should: c ? Number(c[2]) : null, minor: c ? Number(c[3]) : null, session, repo })
+      writeFileSync(mark, "")
+    } catch {} // an unreadable reviewer costs only its line
   }
 }
 
@@ -616,14 +703,7 @@ function readSkillNames(input) {
 
 /** Per session: what was gated, what was loaded and how, what was gated and never loaded. Newest session by default. */
 export function traceReport({ session, all = false } = {}) {
-  let events = []
-  try {
-    for (const l of readFileSync(traceFile(), "utf8").split("\n")) {
-      try {
-        if (l) events.push(JSON.parse(l))
-      } catch {} // a write cut off by a killed hook
-    }
-  } catch {}
+  const events = readTrace().events.filter((e) => e.ev === "gate" || e.ev === "load") // start, verify and the rest are the board's
   const ids = [...new Set(events.map((e) => e.session))]
   const pick = session ? [session] : all ? ids.slice(-5) : ids.slice(-1)
   if (!pick.length || !events.length) return "No skill trace yet."
@@ -679,8 +759,11 @@ export function checkFile(abs, { rules = false, session = "nosession", deadline 
   }
   const failures = []
   const pending = []
+  const t0 = Date.now()
+  let ran = 0
   for (const c of config.check ?? []) {
     if (!matches(rel, c.glob)) continue
+    ran++
     const cwd = join(root, c.cwd ?? ".")
     const command = c.run.replaceAll("{file}", quote(posixRelative(cwd, abs)))
     const timeout = Math.min((c.timeout ?? 15) * 1000, deadline - Date.now())
@@ -688,6 +771,7 @@ export function checkFile(abs, { rules = false, session = "nosession", deadline 
     if (r.pending) pending.push(`$ ${command} (in ${cwd}): ${r.pending}${r.out ? "\n" + tail(r.out) : ""}`)
     else if (!r.ok) failures.push(`$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}`)
   }
+  if (ran) trace({ ev: "check", ms: Date.now() - t0, result: failures.length ? "fail" : pending.length ? "pending" : "ok", session, repo: repoOf(root) })
   if (pending.length) out.push(`Project check pending on ${rel}. Continue independent work and run the pending check before handing off:\n${pending.join("\n\n")}`)
   const secret = config.secrets !== false && !gitIgnored(root, abs) && findSecret(readFileSync(abs, "utf8"))
   if (secret) failures.push(`${rel} contains ${secret}. Remove it and read it from the environment instead.`)
@@ -920,9 +1004,12 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
       warn.push(`verify pending in ${root}: the Stop hook's time ran out on other repos. Run \`${command}\` before handing off.`)
       continue
     }
+    const t0 = Date.now()
     const r = run(command, root, config, limit * 1000)
+    const ran = { ev: "verify", ms: Date.now() - t0, session, repo: repoOf(root) }
     // The session may be what broke the build: a changed manifest keeps it a failure.
     if (r.pending === DEPENDENCY_BUILD && changedPaths(root, s.base, headOf(root), s.dirty).some((p) => MANIFEST.test(p))) r.pending = null
+    trace({ ...ran, result: r.ok ? "ok" : r.pending ? "pending" : "fail", blocked: r.ok || r.pending ? undefined : s.blocks + 1 <= MAX_BLOCKS })
     if (r.ok) {
       Object.assign(s, { green: fp, failed: null, pending: null, blocks: 0 })
       if (quick) warn.push(`quick verify passed in ${root}. Full verification at handoff: \`${config.verify}\`.`)
@@ -979,6 +1066,11 @@ export function configProblems(root, c, home = homedir()) {
 export function start(input, stateFile = stateFileFor(normalize(input).session)) {
   const base = projectDir(input)
   const roots = rootsFor(base)
+  trace({ ev: "start", v: pluginVersion(), session: normalize(input).session, repo: repoOf(base) })
+  if (roots.length) {
+    const st = loadState() // the board reads each repo's skills map from here; it never enters the trace
+    saveState({ ...st, repos: { ...(st.repos && typeof st.repos === "object" ? st.repos : {}), ...Object.fromEntries(roots.map((r) => [basename(r), r])) } })
+  }
   if (!roots.length) {
     const dirs = unique([...stackDirs(join(base, "_")), ...childDirs(base)])
     return (stackLine(dirs) + initNudge(base) + newSkillsLine()).trim() || null
@@ -1017,10 +1109,17 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
 }
 
 const unique = (a) => [...new Set(a)]
+const pluginVersion = () => {
+  try {
+    return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
+  } catch {
+    return null
+  }
+}
 
 // ---- state across sessions (~/.sdlc/state.json): skills seen, repos already nudged -------------------
 const stateJson = () => join(userHome(), ".sdlc", "state.json")
-const loadState = () => {
+export const loadState = () => {
   try {
     const st = JSON.parse(readFileSync(stateJson(), "utf8"))
     return st && typeof st === "object" && !Array.isArray(st) ? st : {}
@@ -1036,11 +1135,14 @@ const saveState = (st) => {
 }
 const mappedSkills = () => new Set(loadStacks().flatMap((s) => s.skills.map((k) => bareSkill(k?.skill))))
 /** Every skill the user has: active, library, and the plugins' (all versions). Names only. */
-function installedSkills() {
-  const names = new Set()
+const installedSkills = () => new Set(skillDirs().keys())
+/** Each installed skill's folder (the first one found per name). */
+export function skillDirs() {
+  const names = new Map()
   const add = (d) => {
     try {
-      for (const e of readdirSync(d, { withFileTypes: true })) if (!e.name.startsWith(".") && e.name !== "synced" && (e.isDirectory() || e.isSymbolicLink())) names.add(e.name)
+      for (const e of readdirSync(d, { withFileTypes: true }))
+        if (!e.name.startsWith(".") && e.name !== "synced" && (e.isDirectory() || e.isSymbolicLink()) && !names.has(e.name)) names.set(e.name, join(d, e.name))
     } catch {} // no such folder
   }
   const h = userHome()
@@ -1213,6 +1315,13 @@ function main() {
     console.log(traceReport({ all: arg === "--all", session: arg && arg !== "--all" ? arg : undefined }))
     return
   }
+  if (mode === "board")
+    return import("./board.mjs").then((m) => console.log(m.board())).catch((e) => {
+      trace({ ev: "error", mode: "board" })
+      process.stderr.write(`sdlc board failed: ${e.message}
+`)
+      process.exitCode = 1
+    })
   if (mode === "fix") {
     const root = findRoot(process.cwd())
     if (!root) return console.log("No sdlc.json above this folder.")
@@ -1237,6 +1346,10 @@ function main() {
     // A hook's "ask" prompts even in bypassPermissions, the mode in which the user said not to be asked: an approve
     // gate then yields to the session's own permission mode. Denies (secrets, denyBash, protect) still block.
     if (g?.decision === "ask" && input.permission_mode === "bypassPermissions") g = null
+    if (g?.kind) {
+      const e = normalize(input)
+      trace({ ev: "deny", kind: g.kind, session, repo: repoOf(e.files[0] ? dirname(e.files[0]) : e.cwd) })
+    }
     if (g) emit(host.guard(g))
     else if (host.pass) emit(host.pass)
     // Any tool that runs and is not a file edit may still write files (a subagent whose model was set included).
@@ -1279,6 +1392,7 @@ if (real(process.argv[1] ?? "") === real(fileURLToPath(import.meta.url))) {
     // A broken hook (say, a typo in sdlc.json) must never wedge the session: answer the host's neutral reply,
     // and say so where the user sees it, since the check it should have made did not run.
     const [mode, named] = process.argv.slice(2)
+    trace({ ev: "error", mode })
     const msg = `sdlc hook error in ${mode}: ${e.message}. The check did not run; fix the cause (often sdlc.json).`
     process.stderr.write(`${msg}\n`)
     if (named === "antigravity") console.log(JSON.stringify(mode === "guard" ? { decision: "ask", reason: msg } : {}))
