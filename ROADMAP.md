@@ -86,6 +86,7 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [x] A test that two sessions keep separate loaded state (R1 Minor 3).
 - [x] A Skill call from a cwd outside any sdlc repo is not recorded, so the gate asks once more (R2 Minor). Ruling (0.5.3): kept. Recording there would write a seen file for every session on the machine (R1-2); the effect is one extra suggestion after an edit (0.5.12).
 - [ ] Capture Gemini and Antigravity skill activation payloads if repeated suggestions become noisy.
+- [x] 0.6.1: the hook script now runs when reached through a symlink or junction (Antigravity links its plugin folder into the Claude cache); before, `main` was skipped there and no Antigravity hook did anything.
 - [x] 0.6.0: skill routing by stack for repos without an sdlc.json `skills` list, and a skill trace with `sdlc trace`. Open: Antigravity has no Read hook (only Skill and gate events); measure the gate's follow rate from the trace after a week of use.
 - [x] Change 2: `business-map` skill and the review package's "flows touched" section (0.5.0).
 - [x] review-package reads sdlc.json without `sdlc.local.json` (a near-copy of the hooks' `loadConfig`); a non-string `map` crashes it. Move `loadConfig` next to `matchingRules` and import it in the hooks.

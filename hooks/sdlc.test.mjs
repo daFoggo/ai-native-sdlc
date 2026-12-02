@@ -1,6 +1,6 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
@@ -1220,4 +1220,12 @@ test("stacks: a default stack is switched off by replacing its id with no skills
   r.edit("src/app/index.tsx")
   r.skill("expo-router")
   assert.match(traceReport({ all: true }), /skills gated \d+, then loaded \d+ \(\d+%\)/)
+})
+
+test("the hook runs when started through a symlink or junction into the plugin (Antigravity's layout)", () => {
+  const link = join(BASE, "linked-hooks")
+  symlinkSync(dirname(SCRIPT), link, "junction")
+  const home = mkdtempSync(join(BASE, "home-"))
+  const out = spawnSync("node", [join(link, "sdlc.mjs"), "trace"], { encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+  assert.match(out.stdout, /No skill trace yet/)
 })

@@ -18,7 +18,7 @@
 
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
 import { basename, delimiter, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -1221,7 +1221,15 @@ function main() {
   if (emit.count === said && host.empty) emit(host.empty) // hosts that want JSON on every call
 }
 
-if (resolve(process.argv[1] ?? "") === fileURLToPath(import.meta.url)) {
+// realpath on both sides: Antigravity reaches this file through symlinks into the plugin cache, where the two differ.
+const real = (f) => {
+  try {
+    return realpathSync(f)
+  } catch {
+    return resolve(f)
+  }
+}
+if (real(process.argv[1] ?? "") === real(fileURLToPath(import.meta.url))) {
   try {
     main()
   } catch (e) {
