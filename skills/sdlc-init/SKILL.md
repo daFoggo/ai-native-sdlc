@@ -63,6 +63,8 @@ one runs for dozens of turns.
    - `protect` for vendored or generated paths, `denyBash` for commands the docs forbid, `approve` for the paths and
      commands that need a named person (migrations, infra, production deploys), `tests` globs for fix mode,
      `riskyPaths` that force lane L. Secret scanning is on unless `"secrets": false`.
+   - Without `skills`, the repo is routed by its detected stack (`hooks/stacks.json`, skills found on this machine): set
+     `"stacks": false` to opt out, or write `skills` to curate (a non-empty list replaces the stack map).
    - `skills` maps code paths to the skills the repo installs for them (`{ "glob": "apps/**/*.tsx", "skill":
      "vercel-react-best-practices" }`): the guard refuses the first edit of a matching file once, naming every
      skill of that edit the agent has not loaded. Map only skills the model can invoke (no

@@ -1,0 +1,41 @@
+[
+  { "id": "expo", "when": [{ "file": "package.json", "has": "\"expo\"" }], "skills": [
+    { "glob": "{app,src/app}/**/*.{ts,tsx}", "skill": "expo-router" },
+    { "glob": "**/*.tsx", "skill": "vercel-react-native-skills" },
+    { "glob": "{lib,src/lib,hooks,src/hooks,api,src/api}/**/*.{ts,tsx}", "skill": "expo-data-fetching" }
+  ] },
+  { "id": "uniwind", "when": [{ "file": "package.json", "has": "\"uniwind\"" }], "skills": [
+    { "glob": "**/*.{tsx,css}", "skill": "uniwind" }
+  ] },
+  { "id": "gluestack", "when": [{ "file": "package.json", "has": "gluestack" }], "skills": [
+    { "glob": "**/components/ui/**/*.tsx", "skill": "gluestack-ui-v5" }
+  ] },
+  { "id": "react-web", "when": [{ "file": "package.json", "has": "\"next\"" }, { "file": "package.json", "has": "\"react-dom\"" }], "skills": [
+    { "glob": "**/*.tsx", "skill": "vercel-react-best-practices" },
+    { "glob": "**/components/**/*.tsx", "skill": "vercel-composition-patterns" }
+  ] },
+  { "id": "shadcn", "when": [{ "file": "components.json" }], "skills": [
+    { "glob": "**/components/**/*.tsx", "skill": "shadcn" }
+  ] },
+  { "id": "remotion", "when": [{ "file": "package.json", "has": "\"remotion\"" }], "skills": [
+    { "glob": "**/*.{ts,tsx}", "skill": "remotion-best-practices" }
+  ] },
+  { "id": "fastapi", "when": [{ "file": "pyproject.toml", "has": "fastapi" }, { "file": "requirements.txt", "has": "fastapi" }], "skills": [
+    { "glob": "**/*.py", "skill": "fastapi" }
+  ] },
+  { "id": "better-auth", "when": [{ "file": "package.json", "has": "\"better-auth\"" }], "skills": [
+    { "glob": "**/*auth*.{ts,tsx}", "skill": "better-auth-best-practices" }
+  ] },
+  { "id": "payload", "when": [{ "file": "package.json", "has": "\"payload\"" }], "skills": [
+    { "glob": "**/*.{ts,tsx}", "skill": "payload" }
+  ] },
+  { "id": "gsap", "when": [{ "file": "package.json", "has": "\"gsap\"" }], "skills": [
+    { "glob": "**/*.{ts,tsx,js,jsx}", "skill": "gsap-core" }
+  ] },
+  { "id": "web", "when": [{ "file": "index.html" }, { "file": "package.json", "has": "\"vite\"" }, { "file": "package.json", "has": "\"next\"" }], "skills": [
+    { "glob": "**/*.{css,html}", "skill": "modern-web-guidance:modern-web-guidance" }
+  ] },
+  { "id": "swift", "when": [{ "file": "Package.swift" }], "skills": [
+    { "glob": "**/*.swift", "skill": "write-swift" }
+  ] }
+]

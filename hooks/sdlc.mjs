@@ -8,21 +8,25 @@
 //   bash    after a shell, subagent or MCP tool: the same check on files it changed (guard marks the start),
 //                         so writes that bypass the file tools (sed, a subagent, an MCP server) are checked too
 //   verify  Stop          run the project's verify command when the tree changed since the last green run
+//   trace [--all|id]      print what skills were gated and loaded, per session (Reads of SKILL.md come from the Stop scan)
+//   skills                list installed skills that no stack map names
 //   fix on|off            mark the repo as fixing a bug: tests become read-only until `fix off`
 // Usage: node sdlc.mjs <mode> [host]. Hosts: claude (also Codex, which speaks the same JSON), gemini, antigravity.
 // A repo opts in with .agents/sdlc.json or .claude/sdlc.json (machine-only overrides in sdlc.local.json beside it).
-// Without one every mode exits 0 and prints nothing, so the plugin is safe to install everywhere.
+// Without one the process modes exit 0 and print nothing. Skill routing by stack (hooks/stacks.json) and the skill trace
+// (`read`, `trace` modes) work in any repo: they only suggest skills found on this machine, once per skill and session.
 
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
+import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
-import { delimiter, dirname, join, matchesGlob, relative, resolve } from "node:path"
+import { basename, delimiter, dirname, isAbsolute, join, matchesGlob, relative, resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { configDir, loadConfig, matchingRules } from "../skills/sdlc/scripts/review-package.mjs"
 
 // Paths in messages, globs and git commands use "/" on every OS (Windows' relative() gives "\").
+const userHome = () => process.env.SDLC_HOME || homedir() // SDLC_HOME: tests and sandboxes
 const posixRelative = (from, to) => relative(from, to).replaceAll("\\", "/")
 
 const CHECK_BUDGET_MS = 15000 // Shared by all file checks from one edit or bulk tool call.
@@ -260,9 +264,10 @@ function approvalReason(gate, root, config, input) {
 /** {decision: "deny" | "ask" | "allow", reason, updatedInput?} or null. */
 export function guard(input) {
   const e = normalize(input)
-  if (e.tool === "Skill" && typeof e.ti.skill === "string" && rootsFor(e.cwd).length) {
+  if (e.tool === "Skill" && typeof e.ti.skill === "string" && (rootsFor(e.cwd).length || inStackMap(bareSkill(e.ti.skill)))) {
     for (const name of new Set([e.ti.skill, bareSkill(e.ti.skill)])) seenOnce(e.session, `skill:${e.agent}:${name}`)
   }
+  if (e.tool === "Skill" && typeof e.ti.skill === "string") trace({ ev: "load", via: "skill", skill: e.ti.skill, session: e.session, agent: e.agent })
   if (e.tool === "Skill" || e.tool === "Agent" || e.tool === "Task") return guardDispatch(e)
   if (e.shell) {
     // From a multi-repo parent folder the command may `cd` into any child repo: apply all of theirs.
@@ -297,7 +302,7 @@ export function guard(input) {
     const gate = (config.approve ?? []).find((a) => a.glob && matches(rel, a.glob))
     if (gate) return { decision: "ask", reason: approvalReason(gate, root, config, input) }
   }
-  return skillGate(e) // last, so a real block above is never hidden behind a nudge
+  return skillGate(e, input) // last, so a real block above is never hidden behind a nudge
 }
 
 const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
@@ -308,7 +313,7 @@ const skillMap = (c) => (Array.isArray(c.skills) ? c.skills.filter((s) => isGlob
 /** Skills a Claude Code settings layer turns off (`skillOverrides: { name: "off" }`), later layers winning: a
  *  mapping to one can never be satisfied, so suggestions omit it and `start` reports it.
  *  shortcut: reads the repo's and the user's settings only, not a parent folder's; add it if a multi-repo folder sets them. */
-export function skillsOff(root, home = homedir()) {
+export function skillsOff(root, home = userHome()) {
   const off = new Set()
   for (const f of [join(home, ".claude", "settings.json"), join(root, ".claude", "settings.json"), join(root, ".claude", "settings.local.json")]) {
     let o
@@ -322,35 +327,123 @@ export function skillsOff(root, home = homedir()) {
   return off
 }
 
-/** Skills sdlc.json maps to these files that this agent has not loaded or been told about, per file; told about
- *  from now on when a session is given. [{ rel, root, found: [{ skill, local }] }], `local` repo-relative or null. */
+// ---- stacks: skill routing for repos with no curated `skills` list -----------------------------------------
+
+const STACKS_FILE = join(dirname(fileURLToPath(import.meta.url)), "stacks.json")
+const readList = (f) => {
+  try {
+    const j = JSON.parse(readFileSync(f, "utf8"))
+    return Array.isArray(j) ? j : []
+  } catch {
+    return [] // missing or broken: the shipped map still works
+  }
+}
+/** Shipped defaults, replaced by id from the user's `~/.agents/skills-map.json` (same shape). */
+function loadStacks() {
+  const byId = new Map()
+  for (const s of [...readList(STACKS_FILE), ...readList(join(userHome(), ".agents", "skills-map.json"))])
+    if (typeof s?.id === "string" && Array.isArray(s.when) && Array.isArray(s.skills)) byId.set(s.id, s)
+  return [...byId.values()]
+}
+/** The folders above a file, up to and including the first repo root (`.git`): a monorepo package and its repo each count. */
+const stackDirs = (file) => {
+  const out = []
+  for (let dir = dirname(resolve(file)); out.length < 6; dir = dirname(dir)) {
+    out.push(dir)
+    if (existsSync(join(dir, ".git")) || dirname(dir) === dir) break
+  }
+  return out
+}
+const stackCache = new Map()
+function stacksAt(dir) {
+  const key = `${userHome()}|${dir}`
+  if (!stackCache.has(key)) {
+    const texts = new Map()
+    const fileText = (f) => {
+      if (!texts.has(f)) {
+        try {
+          texts.set(f, readFileSync(join(dir, f), "utf8"))
+        } catch {
+          texts.set(f, null)
+        }
+      }
+      return texts.get(f)
+    }
+    stackCache.set(key, loadStacks().filter((s) => s.when.some((w) => typeof w?.file === "string" && fileText(w.file) !== null && (!w.has || fileText(w.file).includes(w.has)))))
+  }
+  return stackCache.get(key)
+}
+/** Absolute SKILL.md of a skill by name: the repo's, then the user's active skills, then the library. */
+/** `plugin:skill`: its SKILL.md in the Claude plugin cache, whatever version is installed. */
+function pluginSkill(name) {
+  const [plugin, skill] = name.split(":")
+  const cache = join(userHome(), ".claude", "plugins", "cache")
+  let markets = []
+  try {
+    markets = readdirSync(cache)
+  } catch {} // no plugins
+  for (const market of markets) {
+    try {
+      for (const v of readdirSync(join(cache, market, plugin))) {
+        const f = join(cache, market, plugin, v, "skills", skill, "SKILL.md")
+        if (existsSync(f)) return f
+      }
+    } catch {} // this marketplace does not have the plugin
+  }
+  return null
+}
+const skillPath = (dir, name) =>
+  /^[\w-]+:[\w-]+$/.test(name)
+    ? pluginSkill(name)
+    : /^[a-z0-9_-]+$/i.test(name)
+    ? [join(dir, ".claude/skills"), join(dir, ".agents/skills"), join(userHome(), ".claude/skills"), join(userHome(), ".agents/skills"), join(userHome(), ".agents/skills-library")]
+      .map((d) => join(d, name, "SKILL.md")).find(existsSync) ?? null
+    : null
+const inStackMap = (name) => loadStacks().some((s) => s.skills.some((k) => bareSkill(k?.skill) === name))
+const stackMappings = (dir) =>
+  stacksAt(dir).flatMap((s) => s.skills.filter((k) => isGlob(k?.glob) && typeof k?.skill === "string").map((k) => ({ ...k, stack: true })))
+
+/** Where a file's skill mappings come from: its repo's `skills` list when it has one (the repo's choice wins), else the
+ *  stacks its manifests show, unless `"stacks": false`. [{ key, base, mappings }], globs relative to `base`. */
+function sourcesFor(abs) {
+  const root = findRoot(dirname(abs))
+  const config = root ? loadConfig(root) : null
+  const own = config ? skillMap(config) : []
+  if (own.length) return [{ key: root, base: root, mappings: own }]
+  if (config?.stacks === false) return []
+  const top = stackDirs(abs).at(-1)
+  return stackDirs(abs).map((dir) => ({ key: dir, top, base: dir, mappings: stackMappings(dir) })).filter((x) => x.mappings.length)
+}
+
+/** Skills these files map to that this agent has not loaded or been told about, per file; told about
+ *  from now on when a session is given. [{ rel, root, found: [{ skill, local }] }], `local` repo-relative, absolute, or null. */
 function unloadedSkills(files, { session, agent } = {}) {
-  const repos = new Map()
+  const off = new Map()
+  const named = new Map()
   const out = []
   for (const abs of files) {
-    const root = findRoot(dirname(abs))
-    if (!root) continue
-    if (!repos.has(root)) {
-      const mappings = skillMap(loadConfig(root))
-      repos.set(root, { mappings, off: mappings.length ? skillsOff(root) : new Set(), named: new Set() })
+    for (const src of sourcesFor(abs)) {
+      if (!off.has(src.key)) off.set(src.key, skillsOff(src.base))
+      if (!named.has(src.key)) named.set(src.key, new Set())
+      const rel = posixRelative(src.base, abs)
+      const found = []
+      for (const { glob, skill, stack } of src.mappings) {
+        const name = bareSkill(skill)
+        if (!name || off.get(src.key).has(skill) || off.get(src.key).has(name) || named.get(src.key).has(skill) || !matches(rel, glob)) continue
+        const stackFile = stack ? skillPath(src.base, skill) : null
+        if (stack && !stackFile) continue // a guess for a skill this machine does not have is noise
+        named.get(src.key).add(skill)
+        const told = `skill-suggested:${agent}:${src.top ?? src.key}:${skill}`
+        if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) || seenOnce(session, told))) continue
+        // Unrecorded, it would come back on every edit: a refusal loop, or the same advice filling the context.
+        if (session && !existsSync(seenFile(session, told))) continue
+        const local = stackFile ?? (/^[a-z0-9_-]+$/i.test(skill)
+          ? [`.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((file) => existsSync(join(src.base, file)))
+          : null)
+        found.push({ skill, local })
+      }
+      if (found.length) out.push({ rel, root: src.key, found })
     }
-    const { mappings, off, named } = repos.get(root)
-    const rel = posixRelative(root, abs)
-    const found = []
-    for (const { glob, skill } of mappings) {
-      const name = bareSkill(skill)
-      if (!name || off.has(skill) || off.has(name) || named.has(skill) || !matches(rel, glob)) continue
-      named.add(skill)
-      const told = `skill-suggested:${agent}:${root}:${skill}`
-      if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) || seenOnce(session, told))) continue
-      // Unrecorded, it would come back on every edit: a refusal loop, or the same advice filling the context.
-      if (session && !existsSync(seenFile(session, told))) continue
-      const local = /^[a-z0-9_-]+$/i.test(skill)
-        ? [`.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((file) => existsSync(join(root, file)))
-        : null
-      found.push({ skill, local })
-    }
-    if (found.length) out.push({ rel, root, found })
   }
   return out
 }
@@ -367,18 +460,150 @@ function skillAdvice(files, e = {}) {
 /** Before an edit: advice that arrived after the write was ignored in practice (0 of 39 in one project's logs), so the
  *  first edit of a mapped file is refused once, naming every unloaded skill of the whole edit in one refusal. Each
  *  skill is refused once per agent and session, so a retry always passes and the gate can never wedge a session. */
-function skillGate(e) {
+function skillGate(e, input = {}) {
   const hits = unloadedSkills(e.files, e)
   if (!hits.length) return null
   const seen = new Set()
-  const found = hits.flatMap(({ root, found }) => found.filter(({ skill }) => !seen.has(skill) && seen.add(skill)).map((f) => ({ ...f, root })))
-  const paths = found.filter((f) => f.local).map((f) => join(f.root, f.local))
+  let found = hits.flatMap(({ root, found }) => found.filter(({ skill }) => !seen.has(skill) && seen.add(skill)).map((f) => ({ ...f, root })))
+  const read = readSkillNames(input) // a library skill is loaded by Reading its SKILL.md
+  found = found.filter((f) => !read.has(bareSkill(f.skill)))
+  if (!found.length) return null
+  const paths = found.filter((f) => f.local).map((f) => (isAbsolute(f.local) ? f.local : join(f.root, f.local)))
+  trace({ ev: "gate", skills: found.map((f) => f.skill), file: hits[0].rel, session: e.session, agent: e.agent })
   return {
     decision: "deny",
-    reason: `sdlc.json maps the files of this edit to skills this agent has not loaded: ${found.map((f) => `\`${f.skill}\``).join(", ")}. ` +
+    reason: `sdlc.json or the stack map names skills for the files of this edit that this agent has not loaded: ${found.map((f) => `\`${f.skill}\``).join(", ")}. ` +
       (paths.length ? `If the Skill tool does not list one, Read its SKILL.md instead: ${paths.join(", ")}. ` : "") +
       "Load each one that applies, or say in one line why it does not, then retry the same edit: it passes.",
   }
+}
+
+// ---- trace: which skills were gated and which were actually loaded ----------------------------------
+
+const traceFile = () => join(userHome(), ".sdlc", "trace.jsonl")
+const TRACE_MAX = 1_000_000 // bytes; past it the oldest half is dropped
+
+/** One JSON line per skill decision. Never throws: a trace that cannot be written must not touch the session. */
+function trace(ev) {
+  try {
+    const f = traceFile()
+    mkdirSync(dirname(f), { recursive: true })
+    appendFileSync(f, `${JSON.stringify({ t: new Date().toISOString(), ...ev })}\n`)
+    if (statSync(f).size > TRACE_MAX) writeFileSync(f, readFileSync(f, "utf8").split("\n").slice(-2000).join("\n"))
+  } catch {}
+}
+
+const SKILL_READ = /(^|[\\/])SKILL\.md$/i
+/** The SKILL.md Reads in a transcript's lines: [{ skill, path, agent, session }]. Whole lines only; a bad line is skipped. */
+function skillReads(text) {
+  const out = []
+  for (const line of text.split("\n")) {
+    if (!line.includes("SKILL.md")) continue
+    let o
+    try {
+      o = JSON.parse(line)
+    } catch {
+      continue
+    }
+    for (const blk of Array.isArray(o.message?.content) ? o.message.content : []) {
+      const p = blk?.type === "tool_use" && blk.name === "Read" ? blk.input?.file_path : null
+      if (typeof p === "string" && SKILL_READ.test(p)) out.push({ skill: basename(dirname(p)), path: p, agent: o.agentId ?? "main", session: o.sessionId })
+    }
+  }
+  return out
+}
+/** Bytes of a file from `from` on, cut at its last newline: [text, bytes used]. */
+function tailText(file, from) {
+  const size = statSync(file).size
+  if (size < from) from = 0
+  const buf = Buffer.alloc(size - from)
+  const fd = openSync(file, "r")
+  try {
+    readSync(fd, buf, 0, buf.length, from)
+  } finally {
+    closeSync(fd)
+  }
+  const end = buf.lastIndexOf(10) + 1
+  return [buf.subarray(0, end).toString("utf8"), from + end]
+}
+/** The main transcript and, beside it, each subagent's own file (Claude Code writes them apart). */
+const transcriptFiles = (file) => {
+  const dir = join(dirname(file), basename(file, ".jsonl"), "subagents")
+  let subs = []
+  try {
+    subs = readdirSync(dir).filter((f) => f.endsWith(".jsonl")).map((f) => join(dir, f))
+  } catch {} // none
+  return [file, ...subs]
+}
+
+/** At Stop: Reads of a SKILL.md in the session's transcripts are loads of library skills (the host does not list them).
+ *  Reads only what was written since the last Stop, so it costs nothing per Read and little per turn. */
+export function scanTranscript(input) {
+  const file = input.transcript_path
+  if (typeof file !== "string") return
+  const session = normalize(input).session
+  for (const f of transcriptFiles(file)) {
+    try {
+      const mark = join(tmpdir(), `sdlc-scan-${createHash("sha1").update(f).digest("hex").slice(0, 12)}`)
+      let from = 0
+      try {
+        from = Number(readFileSync(mark, "utf8")) || 0
+      } catch {}
+      const [text, used] = tailText(f, from)
+      for (const r of skillReads(text)) trace({ ev: "load", via: "read", skill: r.skill, path: r.path, session: r.session ?? session, agent: r.agent })
+      writeFileSync(mark, String(used))
+    } catch {} // a transcript we cannot read costs only the trace
+  }
+}
+
+/** Skills this agent has already Read, from its own transcript's tail (the gate asks only when it is about to refuse). */
+function readSkillNames(input) {
+  const file = input.transcript_path
+  if (typeof file !== "string") return new Set()
+  const e = normalize(input)
+  const own = e.agent === "main" ? file : join(dirname(file), basename(file, ".jsonl"), "subagents", `agent-${e.agent}.jsonl`)
+  try {
+    const size = statSync(own).size
+    const [text] = tailText(own, Math.max(0, size - 2_000_000))
+    return new Set(skillReads(text).map((r) => r.skill))
+  } catch {
+    return new Set()
+  }
+}
+
+/** Per session: what was gated, what was loaded and how, what was gated and never loaded. Newest session by default. */
+export function traceReport({ session, all = false } = {}) {
+  let events = []
+  try {
+    for (const l of readFileSync(traceFile(), "utf8").split("\n")) {
+      try {
+        if (l) events.push(JSON.parse(l))
+      } catch {} // a write cut off by a killed hook
+    }
+  } catch {}
+  const ids = [...new Set(events.map((e) => e.session))]
+  const pick = session ? [session] : all ? ids.slice(-5) : ids.slice(-1)
+  if (!pick.length || !events.length) return "No skill trace yet."
+  const totals = all ? (() => {
+    const g = new Set(), l = new Set()
+    for (const e of events) {
+      if (e.ev === "gate") for (const k of e.skills) g.add(`${e.session}|${e.agent}|${bareSkill(k)}`)
+      if (e.ev === "load") l.add(`${e.session}|${e.agent}|${bareSkill(e.skill)}`)
+    }
+    const followed = [...g].filter((k) => l.has(k)).length
+    return `all sessions: ${ids.length}, skills gated ${g.size}, then loaded ${followed}${g.size ? ` (${Math.round((100 * followed) / g.size)}%)` : ""}\n`
+  })() : ""
+  return totals + pick.map((id) => {
+    const mine = events.filter((e) => e.session === id)
+    if (!mine.length) return `No trace for session ${id}.`
+    const loads = mine.filter((e) => e.ev === "load")
+    const loaded = new Set(loads.flatMap((e) => [e.skill, bareSkill(e.skill)]))
+    const gated = [...new Set(mine.filter((e) => e.ev === "gate").flatMap((e) => e.skills))]
+    const lost = gated.filter((s) => !loaded.has(s) && !loaded.has(bareSkill(s)))
+    return [`session ${id} (${mine[0].t.slice(0, 16).replace("T", " ")}): gated ${gated.length}, loaded ${loads.length}`,
+      `  loaded: ${loads.map((e) => `${e.skill} (${e.via})`).join(", ") || "none"}`,
+      `  gated, not loaded: ${lost.join(", ") || "none"}`].join("\n")
+  }).join("\n")
 }
 
 // ---- check -----------------------------------------------------------------------------------
@@ -680,7 +905,7 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
 const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
-  "providers", "models", "skills", "map", "artifacts", "debt", "pathPrepend", "secrets"])
+  "providers", "models", "skills", "stacks", "map", "artifacts", "debt", "pathPrepend", "secrets"])
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
  *  shows up before the agent trips on it. Silent (no tokens) when the config is healthy. */
@@ -711,7 +936,10 @@ export function configProblems(root, c, home = homedir()) {
 export function start(input, stateFile = stateFileFor(normalize(input).session)) {
   const base = projectDir(input)
   const roots = rootsFor(base)
-  if (!roots.length) return null
+  if (!roots.length) {
+    const dirs = unique([...stackDirs(join(base, "_")), ...childDirs(base)])
+    return (stackLine(dirs) + initNudge(base) + newSkillsLine()).trim() || null
+  }
   // Remember where each repo stood, so verify also sees work that gets committed during the session.
   const state = readState(stateFile)
   const first = (r) => {
@@ -741,14 +969,97 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   })
   const fix = problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : ""
   // Lane S is spelled out here so a copy or config edit does not load the whole skill.
-  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${fix}`
+  const uncurated = roots.filter((r) => { try { return !skillMap(loadConfig(r)).length && loadConfig(r).stacks !== false } catch { return false } })
+  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${fix}`
+}
+
+const unique = (a) => [...new Set(a)]
+
+// ---- state across sessions (~/.sdlc/state.json): skills seen, repos already nudged -------------------
+const stateJson = () => join(userHome(), ".sdlc", "state.json")
+const loadState = () => {
+  try {
+    const st = JSON.parse(readFileSync(stateJson(), "utf8"))
+    return st && typeof st === "object" && !Array.isArray(st) ? st : {}
+  } catch {
+    return {}
+  }
+}
+const saveState = (st) => {
+  try {
+    mkdirSync(dirname(stateJson()), { recursive: true })
+    writeFileSync(stateJson(), JSON.stringify(st))
+  } catch {} // advice that cannot be remembered is not given twice by accident: it is simply not given
+}
+const mappedSkills = () => new Set(loadStacks().flatMap((s) => s.skills.map((k) => bareSkill(k?.skill))))
+/** Every skill the user has: active, library, and the plugins' (all versions). Names only. */
+function installedSkills() {
+  const names = new Set()
+  const add = (d) => {
+    try {
+      for (const e of readdirSync(d, { withFileTypes: true })) if (!e.name.startsWith(".") && e.name !== "synced" && (e.isDirectory() || e.isSymbolicLink())) names.add(e.name)
+    } catch {} // no such folder
+  }
+  const h = userHome()
+  for (const d of [".claude/skills", ".agents/skills", ".agents/skills-library"]) add(join(h, d))
+  const cache = join(h, ".claude", "plugins", "cache")
+  try {
+    for (const m of readdirSync(cache)) for (const p of readdirSync(join(cache, m))) for (const v of readdirSync(join(cache, m, p))) add(join(cache, m, p, v, "skills"))
+  } catch {} // no plugins
+  return names
+}
+/** A skill installed since the last session that no stack map names: said once, so a new install is never silent forever.
+ *  The first run only records the baseline (the `skills` mode lists what is unmapped now). */
+function newSkillsLine() {
+  const st = loadState()
+  const now = installedSkills()
+  if (!now.size) return ""
+  saveState({ ...st, skills: [...now] })
+  if (!Array.isArray(st.skills)) return ""
+  const old = new Set(st.skills)
+  const mapped = mappedSkills()
+  const fresh = [...now].filter((n) => !old.has(n) && !mapped.has(n))
+  return fresh.length
+    ? ` New skills since the last session, in no stack map: ${fresh.slice(0, 6).join(", ")}${fresh.length > 6 ? `, +${fresh.length - 6} more` : ""}. If one fits this project's code, offer to map it (a stack entry in ~/.agents/skills-map.json: when, glob, skill); do not guess globs.`
+    : ""
+}
+/** A git repo with a recognised stack and no sdlc.json: the process is on offer once per repo, never again. */
+function initNudge(base) {
+  const dirs = stackDirs(join(base, "_"))
+  const top = dirs.at(-1)
+  if (!existsSync(join(top, ".git")) || findRoot(top) || !dirs.some((d) => stacksAt(d).length)) return ""
+  const st = loadState()
+  const nudged = Array.isArray(st.nudged) ? st.nudged : []
+  if (nudged.includes(top)) return ""
+  saveState({ ...st, nudged: [...nudged, top] })
+  return ` No sdlc.json in ${basename(top)}: offer the sdlc-init skill once, if the user wants verify, review and skill rules for this repo.`
+}
+const childDirs = (base) => {
+  try {
+    return readdirSync(base, { withFileTypes: true }).filter((d) => d.isDirectory() && !/^(\.|node_modules$)/.test(d.name)).slice(0, 30).map((d) => join(base, d.name))
+  } catch {
+    return []
+  }
+}
+
+/** One line naming the skills each detected stack routes to (only those on disk): what the agent should load first. */
+function stackLine(dirs) {
+  const parts = []
+  for (const dir of dirs)
+    for (const st of stacksAt(dir)) {
+      const names = unique(st.skills.map((k) => k?.skill)).filter((n) => typeof n === "string" && skillPath(dir, n))
+      if (names.length) parts.push(`${st.id}${dirs.length > 1 ? ` in ${basename(dir)}` : ""}: ${names.join(", ")}`)
+    }
+  return parts.length
+    ? ` Skills by stack (no curated sdlc.json "skills" list here): ${parts.slice(0, 8).join("; ")}. The first edit of a matching file is refused once until the skill is loaded (Skill tool, or Read its SKILL.md); load the ones the task needs first.`
+    : ""
 }
 
 // The skill's Roles table, here too: in practice the stage skills went unused in sessions that never loaded `sdlc`.
 const STAGES = [["intent", "lane L intent"], ["spec", "spec"], ["plan", "plan"], ["debug", "a bug"], ["ui-new", "a new page"]]
 const DEFAULT_PROVIDERS = {
   intent: "superpowers:brainstorming", spec: "superpowers:brainstorming", plan: "superpowers:writing-plans",
-  debug: "superpowers:systematic-debugging", "ui-new": "hallmark",
+  debug: "superpowers:systematic-debugging", // ui-new has no default: a repo names its own in providers
 }
 function stageSkills(providers) {
   const named = STAGES.map(([role, when]) => [when, providers[role] ?? DEFAULT_PROVIDERS[role]])
@@ -850,6 +1161,15 @@ function main() {
     if (advice) console.log(advice)
     return
   }
+  if (mode === "skills") {
+    const mapped = mappedSkills()
+    const loose = [...installedSkills()].filter((n) => !mapped.has(n)).sort()
+    return console.log(`${loose.length} installed skills are in no stack map (libraries and principles are normal here):\n${loose.join(", ")}`)
+  }
+  if (mode === "trace") {
+    console.log(traceReport({ all: arg === "--all", session: arg && arg !== "--all" ? arg : undefined }))
+    return
+  }
   if (mode === "fix") {
     const root = findRoot(process.cwd())
     if (!root) return console.log("No sdlc.json above this folder.")
@@ -893,6 +1213,7 @@ function main() {
   } else if (mode === "flush") {
     if (host.flush) emit(host.flush(session))
   } else if (mode === "verify") {
+    scanTranscript(input)
     const { block, warn } = verify(input)
     if (block.length) emit(host.block(`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`))
     else if (warn.length) emit(host.warn(`sdlc: ${warn.join("\n\n")}`))

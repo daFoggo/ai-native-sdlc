@@ -54,7 +54,9 @@ breached metric: write `intent.md` with `Source:` naming it and the evidence, th
 Select specialist skills by the task and relevant project rules. Once paths are known, load the skills the
 repo's `skills` mappings name for them (`node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]` lists them)
 before the first edit; the guard refuses that edit once otherwise. When the Skill tool does not list a repo
-skill, Read the `SKILL.md` path the refusal gives: it is the same skill. Revisit the choice if scope changes.
+skill, Read the `SKILL.md` path the refusal gives: it is the same skill. A repo without a `skills` list is routed by its stack
+(`hooks/stacks.json`); the session-start line names those skills. `node <plugin-root>/hooks/sdlc.mjs trace` shows which
+skills were gated and which were loaded. Revisit the choice if scope changes.
 
 - Role `build` executes the plan; role `style` (if set) governs how code is written.
 - Tests: write the failing test first for new logic (a branch, parser, money, auth, data write) and for every bug
@@ -184,7 +186,7 @@ skill is not installed, do the role inline with the template and say so in one l
 | build | inline (lane L with a saved plan may use `superpowers:subagent-driven-development`) | work the plan task by task |
 | style | `ponytail:ponytail` | the repo's CLAUDE.md or AGENTS.md |
 | review | the reviewer (section 3) | same |
-| ui-new | `hallmark` (new pages only; never on an existing design system) | the repo's design docs |
+| ui-new | none (a repo that wants one names it in `providers`) | the repo's design docs |
 | debug | `superpowers:systematic-debugging` | reproduce → failing test → root cause → fix |
 
 A provider's own artifact paths and loop limits yield to this skill: artifacts go where section 1 says, and its

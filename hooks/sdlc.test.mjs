@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, start, verify } from "./sdlc.mjs"
+import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, scanTranscript, start, traceReport, verify } from "./sdlc.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 
@@ -198,8 +198,10 @@ test("start names the stage skills, so they are known before the sdlc skill load
   assert.match(m, /superpowers:brainstorming/)
   assert.match(m, /superpowers:writing-plans/)
   assert.match(m, /superpowers:systematic-debugging/)
-  const own = start({ cwd: repo({ providers: { debug: "my-debug", plan: "inline" } }) })
+  assert.doesNotMatch(m, /hallmark|new page/) // ui-new has no default
+  const own = start({ cwd: repo({ providers: { debug: "my-debug", plan: "inline", "ui-new": "my-ui" } }) })
   assert.match(own, /`my-debug`/)
+  assert.match(own, /a new page `my-ui`/)
   assert.doesNotMatch(own, /writing-plans/)
 })
 
@@ -987,4 +989,235 @@ test("skill routing: unmapped repos get no state from skill calls", () => {
   guard({ tool_name: "Skill", tool_input: { skill: "bar" }, cwd: dir, session_id: "no-project-skill" })
   guard({ tool_name: "mcp__x__y", tool_input: {}, cwd: dir, session_id: "no-project-skill" })
   assert.deepEqual(readdirSync(tmpdir()).filter((name) => name.startsWith("sdlc-seen-")).sort(), before)
+})
+
+// ---- stack routing and trace ------------------------------------------------------------------
+
+let stackN = 0
+/** A fake home with the named skills in its library, and a repo (no sdlc.json unless given) holding `files`. */
+function stacked({ files = {}, skills = [], config, userMap } = {}) {
+  const home = mkdtempSync(join(BASE, "home-"))
+  for (const s of skills) {
+    mkdirSync(join(home, ".agents/skills-library", s), { recursive: true })
+    writeFileSync(join(home, ".agents/skills-library", s, "SKILL.md"), `# ${s}`)
+  }
+  if (userMap) {
+    mkdirSync(join(home, ".agents"), { recursive: true })
+    writeFileSync(join(home, ".agents/skills-map.json"), JSON.stringify(userMap))
+  }
+  const root = config ? repo(config) : mkdtempSync(join(BASE, "plain-"))
+  if (!config) execFileSync("git", ["init", "-q"], { cwd: root })
+  for (const [f, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, f)), { recursive: true })
+    writeFileSync(join(root, f), text)
+  }
+  const session = `stack-${process.pid}-${Date.now()}-${stackN++}`
+  process.env.SDLC_HOME = home
+  const call = (tool, ti, agent) => ({ tool_name: tool, tool_input: ti, cwd: root, session_id: session, agent_id: agent })
+  return {
+    root, home, session,
+    edit: (rel, agent) => guard(call("Edit", { file_path: join(root, rel), old_string: "a", new_string: "b" }, agent)),
+    skill: (name, agent) => guard(call("Skill", { skill: name }, agent)),
+    trace: () => (existsSync(join(home, ".sdlc/trace.jsonl")) ? readFileSync(join(home, ".sdlc/trace.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []),
+  }
+}
+const EXPO = { "package.json": '{"dependencies":{"expo":"~58.0.0","react":"19"}}' }
+
+test("stacks: a repo with no sdlc.json is routed by its manifests, once per skill, with the library path to Read", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router", "vercel-react-native-skills"] })
+  const g = r.edit("src/app/index.tsx")
+  assert.equal(g.decision, "deny")
+  assert.match(g.reason, /expo-router/)
+  assert.ok(g.reason.includes(join(r.home, ".agents/skills-library/expo-router/SKILL.md")), g.reason)
+  assert.equal(r.edit("src/app/index.tsx"), null) // the retry passes
+  assert.equal(r.edit("src/app/index.tsx", "other-agent")?.decision, "deny") // another agent is told too
+})
+
+test("stacks: a skill that is not on disk is never suggested", () => {
+  const r = stacked({ files: EXPO, skills: [] })
+  assert.equal(r.edit("src/app/index.tsx"), null)
+})
+
+test("stacks: a loaded skill is not asked for again", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  r.skill("expo-router")
+  assert.equal(r.edit("src/app/index.tsx"), null)
+})
+
+test("stacks: the repo's own skills list wins, an empty one does not, and stacks:false opts out", () => {
+  const files = EXPO
+  const curated = stacked({ files, skills: ["expo-router", "bar"], config: { skills: [{ glob: "src/**", skill: "bar" }] } })
+  for (const [f, t] of Object.entries(files)) writeFileSync(join(curated.root, f), t)
+  assert.match(curated.edit("src/app/index.tsx").reason, /`bar`/)
+  assert.equal(curated.edit("src/app/index.tsx"), null) // expo-router was never offered: the list is the repo's choice
+  const open = stacked({ files, skills: ["expo-router"], config: {} })
+  for (const [f, t] of Object.entries(files)) writeFileSync(join(open.root, f), t)
+  assert.match(open.edit("src/app/index.tsx").reason, /expo-router/)
+  const off = stacked({ files, skills: ["expo-router"], config: { stacks: false } })
+  for (const [f, t] of Object.entries(files)) writeFileSync(join(off.root, f), t)
+  assert.equal(off.edit("src/app/index.tsx"), null)
+})
+
+test("stacks: a monorepo package is detected from its own manifest; globs are relative to it", () => {
+  const r = stacked({ files: { "apps/mobile/package.json": EXPO["package.json"] }, skills: ["expo-router"] })
+  assert.match(r.edit("apps/mobile/src/app/index.tsx").reason, /expo-router/)
+  assert.equal(stacked({ files: { "apps/mobile/package.json": EXPO["package.json"] }, skills: ["expo-router"] }).edit("src/app/x.tsx"), null)
+})
+
+test("stacks: the user's map replaces a default entry and adds its own", () => {
+  const userMap = [{ id: "expo", when: [{ file: "package.json", has: '"expo"' }], skills: [{ glob: "src/**/*.tsx", skill: "mine" }] }]
+  const r = stacked({ files: EXPO, skills: ["expo-router", "mine"], userMap })
+  const why = r.edit("src/app/index.tsx").reason
+  assert.match(why, /mine/)
+  assert.doesNotMatch(why, /expo-router/)
+})
+
+test("stacks: a broken stacks map or user map never throws a hook", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  writeFileSync(join(r.home, ".agents/skills-map.json"), "{not json")
+  assert.equal(r.edit("src/app/index.tsx").decision, "deny") // the default map still works
+})
+
+test("stacks: start names stack skills for an uncurated repo, and is silent when nothing matches", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  assert.match(start({ cwd: r.root, session_id: r.session }), /Skills by stack[^]*expo[^]*expo-router/)
+  assert.equal(start({ cwd: stacked({ files: {}, skills: ["expo-router"] }).root, session_id: "s-empty" }), null)
+  const curated = stacked({ files: EXPO, skills: ["expo-router"], config: { skills: [{ glob: "**", skill: "x" }] } })
+  assert.doesNotMatch(start({ cwd: curated.root, session_id: curated.session }), /Skills by stack/)
+})
+
+test("trace: a gate and a later load are recorded, and the report says what was never loaded", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router", "vercel-react-native-skills"] })
+  r.edit("src/app/index.tsx")
+  r.skill("expo-router")
+  const ev = r.trace()
+  assert.deepEqual(ev.map((e) => e.ev), ["gate", "load"])
+  assert.equal(ev[1].skill, "expo-router")
+  const report = traceReport({ session: r.session })
+  assert.match(report, /loaded[^\n]*expo-router/)
+  assert.match(report, /not loaded[^\n]*vercel-react-native-skills/)
+})
+
+test("trace: Reads of a SKILL.md in the transcript are loads, scanned once per Stop", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  const tf = join(r.home, "t.jsonl")
+  const line = (p) => JSON.stringify({ sessionId: r.session, message: { content: [{ type: "tool_use", name: "Read", input: { file_path: p } }] } })
+  writeFileSync(tf, [line(join(r.home, ".agents/skills-library/expo-router/SKILL.md")), line(join(r.root, "README.md"))].join("\n") + "\n" + '{"half')
+  scanTranscript({ transcript_path: tf, session_id: r.session })
+  scanTranscript({ transcript_path: tf, session_id: r.session }) // nothing new: no duplicates
+  assert.deepEqual(r.trace().map((e) => [e.ev, e.skill, e.via]), [["load", "expo-router", "read"]])
+  assert.match(traceReport({ session: r.session }), /loaded: expo-router \(read\)/)
+  scanTranscript({ transcript_path: join(r.home, "missing.jsonl") }) // never throws
+})
+
+test("stacks: a Skill call is recorded when the manifest sits below the session folder (monorepo)", () => {
+  const r = stacked({ files: { "apps/mobile/package.json": EXPO["package.json"] }, skills: ["expo-router"] })
+  r.skill("expo-router")
+  assert.equal(r.edit("apps/mobile/src/app/index.tsx"), null)
+})
+
+test("stacks: a skill is refused once per repo, not once per package", () => {
+  const pkg = '{"dependencies":{"next":"16","react-dom":"19"}}'
+  const r = stacked({ files: { "apps/web/package.json": pkg, "apps/admin/package.json": pkg }, skills: ["vercel-react-best-practices"] })
+  assert.equal(r.edit("apps/web/page.tsx").decision, "deny")
+  assert.equal(r.edit("apps/admin/page.tsx"), null)
+})
+
+test("stacks: start from a parent folder names each child repo's stack", () => {
+  const parent = mkdtempSync(join(BASE, "umbrella-"))
+  const home = stacked({ skills: ["expo-router"] }).home
+  const child = join(parent, "mobile")
+  mkdirSync(child)
+  writeFileSync(join(child, "package.json"), EXPO["package.json"])
+  assert.match(start({ cwd: parent, session_id: "umb" }), /expo in mobile: expo-router/)
+  assert.ok(home)
+})
+
+test("stacks: a plugin skill is found in the plugin cache by its qualified name", () => {
+  const r = stacked({ files: { "index.html": "<html>" } })
+  const dir = join(r.home, ".claude/plugins/cache/mk/modern-web-guidance/1.0.3/skills/modern-web-guidance")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "SKILL.md"), "# mwg")
+  const g = r.edit("styles/app.css")
+  assert.equal(g?.decision, "deny")
+  assert.ok(g.reason.includes(join(dir, "SKILL.md")), g?.reason)
+})
+
+test("trace: an unknown session and a cut-off line do not break the report", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  r.edit("src/app/index.tsx")
+  appendFileSync(join(r.home, ".sdlc/trace.jsonl"), '{"t":"cut')
+  assert.match(traceReport({ session: r.session }), /gated 1,/)
+  assert.match(traceReport({ session: "nope" }), /No trace for session nope/)
+})
+
+test("new skills: the first start records a baseline, a later unmapped install is said once, a mapped one never", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  const say = () => start({ cwd: r.root, session_id: r.session }) ?? ""
+  assert.doesNotMatch(say(), /New skills/)
+  for (const n of ["fresh-skill", "uniwind"]) {
+    mkdirSync(join(r.home, ".agents/skills-library", n), { recursive: true })
+    writeFileSync(join(r.home, ".agents/skills-library", n, "SKILL.md"), "#")
+  }
+  const msg = say()
+  assert.match(msg, /New skills since the last session, in no stack map: fresh-skill./) // uniwind is mapped, so silent
+  assert.doesNotMatch(say(), /New skills/)
+})
+
+test("init nudge: a git repo with a stack and no sdlc.json is offered sdlc-init once", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  assert.match(start({ cwd: r.root, session_id: "n1" }), /offer the sdlc-init skill once/)
+  assert.doesNotMatch(start({ cwd: r.root, session_id: "n2" }) ?? "", /sdlc-init/)
+  const plain = stacked({ files: {}, skills: [] })
+  assert.equal(start({ cwd: plain.root, session_id: "n3" }), null) // no stack: no nudge
+})
+
+test("trace: an unwritable trace location never breaks the hook", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  writeFileSync(join(r.home, ".sdlc"), "a file where the folder should be")
+  assert.equal(r.edit("src/app/index.tsx").decision, "deny")
+})
+
+test("R2: a plugin skill is found past a marketplace that does not hold the plugin", () => {
+  const r = stacked({ files: { "index.html": "<html>" } })
+  mkdirSync(join(r.home, ".claude/plugins/cache/aaa-empty/other/1.0/skills"), { recursive: true })
+  const dir = join(r.home, ".claude/plugins/cache/zzz/modern-web-guidance/1.0.3/skills/modern-web-guidance")
+  mkdirSync(dir, { recursive: true })
+  writeFileSync(join(dir, "SKILL.md"), "# mwg")
+  assert.ok(r.edit("styles/app.css")?.reason.includes(join(dir, "SKILL.md")))
+})
+
+test("R2: a library skill the agent already Read (per its transcript) does not refuse the edit; a subagent uses its own file", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router", "vercel-react-native-skills"] })
+  const readLine = (name, agentId) => JSON.stringify({ agentId, sessionId: r.session, message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(r.home, ".agents/skills-library", name, "SKILL.md") } }] } }) + "\n"
+  const tf = join(r.home, `${r.session}.jsonl`)
+  writeFileSync(tf, readLine("expo-router"))
+  const call = (agent) => ({ tool_name: "Edit", tool_input: { file_path: join(r.root, "src/app/index.tsx"), old_string: "a", new_string: "b" }, cwd: r.root, session_id: r.session, agent_id: agent, transcript_path: tf })
+  const why = guard(call(undefined))?.reason
+  assert.ok(why && !why.includes("`expo-router`") && why.includes("`vercel-react-native-skills`"), why) // read skill dropped, the other still asked
+  const sub = join(r.home, r.session, "subagents")
+  mkdirSync(sub, { recursive: true })
+  writeFileSync(join(sub, "agent-sa1.jsonl"), readLine("expo-router", "sa1"))
+  assert.ok(!guard(call("sa1"))?.reason.includes("`expo-router`")) // its own transcript has the Read
+  assert.match(guard(call("sa2")).reason, /expo-router/) // another subagent has not
+  scanTranscript({ transcript_path: tf, session_id: r.session })
+  assert.deepEqual(r.trace().filter((e) => e.ev === "load").map((e) => e.agent).sort(), ["main", "sa1"])
+})
+
+test("R2: a state.json of the wrong shape is ignored, not fatal", () => {
+  const r = stacked({ files: EXPO, skills: ["expo-router"] })
+  mkdirSync(join(r.home, ".sdlc"), { recursive: true })
+  for (const bad of ["null", "[1]", '{"nudged":"x","skills":5}']) {
+    writeFileSync(join(r.home, ".sdlc/state.json"), bad)
+    assert.doesNotThrow(() => start({ cwd: r.root, session_id: "bad" }))
+  }
+})
+
+test("stacks: a default stack is switched off by replacing its id with no skills; trace --all totals the follow rate", () => {
+  const userMap = [{ id: "expo", when: [{ file: "package.json", has: '"expo"' }], skills: [] }]
+  assert.equal(stacked({ files: EXPO, skills: ["expo-router"], userMap }).edit("src/app/index.tsx"), null)
+  const r = stacked({ files: EXPO, skills: ["expo-router", "uniwind"] })
+  r.edit("src/app/index.tsx")
+  r.skill("expo-router")
+  assert.match(traceReport({ all: true }), /skills gated \d+, then loaded \d+ \(\d+%\)/)
 })

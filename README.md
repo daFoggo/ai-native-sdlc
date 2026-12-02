@@ -96,6 +96,32 @@ The retry passes, so the gate holds once per repo, skill and agent and never rep
 already-loaded skills are skipped. `node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]` shows the matches for
 planned files without using up the gate.
 
+A repo with no `skills` list (or no sdlc.json at all) is routed by its stack instead: `hooks/stacks.json` maps manifest
+markers (`expo` in package.json, `fastapi` in pyproject.toml, `components.json`, ...) to skills, `~/.agents/skills-map.json`
+replaces or adds entries by `id`, and a skill is named only when its `SKILL.md` exists in the repo's `.claude/skills` or
+`.agents/skills`, the user's `~/.claude/skills` or `~/.agents/skills`, or `~/.agents/skills-library`, so a library skill
+the host never lists is reached by its absolute path. A repo's own non-empty `skills` list wins; `"stacks": false`
+opts out. To switch one default stack off for yourself, put an entry with its `id` and `"skills": []` in
+`~/.agents/skills-map.json`. `start` adds one line naming the stack's skills.
+
+Every skill decision is traced to `~/.sdlc/trace.jsonl` (the refusal and each Skill call as they happen; Reads of a
+`SKILL.md`, how a library skill is loaded, are found in the session transcript at Stop, so no hook runs per Read; capped
+near 1 MB). `node <plugin-root>/hooks/sdlc.mjs trace [--all|<session>]` prints per session what was gated, what was loaded
+and how, and what was gated but never loaded: proof of what the agent decided, which a self-reported line cannot give.
+
+What happens in each situation (nothing below needs a per-repo setup beyond what is said):
+
+| Situation | What the agent is told and what is enforced |
+|---|---|
+| A new project, started from nothing | Nothing at first (no manifests). After `npm create` / `uv init` writes a manifest, the next edit of a matching file is gated by its stack. |
+| An existing project, plugin just installed | Session start names the stack's skills and offers `sdlc-init` once per repo. Routing works immediately, with no sdlc.json. |
+| A repo with a curated `skills` list | Only that list (the repo's choice wins). `"stacks": false` turns the stack map off. |
+| A skill installed after the repo was set up | A stack entry already names it (it is found by name). Otherwise session start says once: "New skills ..., in no stack map"; the agent offers a map entry for `~/.agents/skills-map.json`. `node <plugin-root>/hooks/sdlc.mjs skills` lists everything unmapped. |
+| A skill updated, moved or removed | Found by name on every edit; a skill no longer on disk is dropped silently, never suggested. |
+| A monorepo, or a parent folder of several repos | Stacks are detected per package folder; a skill is refused once per repo; session start from the parent names each child repo's stack. |
+| A subagent edits | It is a fresh context, so it is told once per skill like the main agent. |
+| The user cannot tell what was used | `sdlc.mjs trace`: gated, loaded (skill / read), gated but never loaded. A high "never loaded" rate means the map is noisy: trim it. |
+
 `models` maps a subagent type to the model it runs on. On Claude Code the guard hook rewrites every `Agent` call
 that names that type, so the choice holds on every machine instead of depending on the agent passing `model`.
 Without a map, `sdlc:reviewer` runs on `opus` whatever model the call passes. The same hook refuses
