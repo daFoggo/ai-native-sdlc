@@ -273,7 +273,7 @@ export function guard(input) {
     const gate = (config.approve ?? []).find((a) => a.glob && matches(rel, a.glob))
     if (gate) return { decision: "ask", reason: approvalReason(gate, root, config, input) }
   }
-  return null
+  return skillGate(e) // last, so a real block above is never hidden behind a nudge
 }
 
 const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
@@ -298,10 +298,11 @@ export function skillsOff(root, home = homedir()) {
   return off
 }
 
-/** Path matches suggest skills. The agent decides which apply to the task. */
-function skillAdvice(files, { session, agent } = {}) {
+/** Skills sdlc.json maps to these files that this agent has not loaded or been told about, per file; told about
+ *  from now on when a session is given. [{ rel, root, found: [{ skill, local }] }], `local` repo-relative or null. */
+function unloadedSkills(files, { session, agent } = {}) {
   const repos = new Map()
-  const suggestions = []
+  const out = []
   for (const abs of files) {
     const root = findRoot(dirname(abs))
     if (!root) continue
@@ -311,23 +312,49 @@ function skillAdvice(files, { session, agent } = {}) {
     }
     const { mappings, off, named } = repos.get(root)
     const rel = posixRelative(root, abs)
-    const matchesForFile = []
+    const found = []
     for (const { glob, skill } of mappings) {
       const name = bareSkill(skill)
       if (!name || off.has(skill) || off.has(name) || named.has(skill) || !matches(rel, glob)) continue
       named.add(skill)
-      if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) ||
-        seenOnce(session, `skill-suggested:${agent}:${root}:${skill}`))) continue
+      const told = `skill-suggested:${agent}:${root}:${skill}`
+      if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) || seenOnce(session, told))) continue
+      // Unrecorded, it would come back on every edit: a refusal loop, or the same advice filling the context.
+      if (session && !existsSync(seenFile(session, told))) continue
       const local = /^[a-z0-9_-]+$/i.test(skill)
         ? [`.agents/skills/${skill}/SKILL.md`, `.claude/skills/${skill}/SKILL.md`].find((file) => existsSync(join(root, file)))
         : null
-      matchesForFile.push(local ? `\`${skill}\` (\`${local}\`)` : `\`${skill}\``)
+      found.push({ skill, local })
     }
-    if (matchesForFile.length) suggestions.push(`- \`${rel}\` (${root}): ${matchesForFile.join(", ")}`)
+    if (found.length) out.push({ rel, root, found })
   }
-  return suggestions.length
-    ? `Skill suggestions from sdlc.json. Use those relevant to the task and proceed with repo guidance if a skill is unavailable:\n${suggestions.join("\n")}`
+  return out
+}
+
+/** After the fact, for files a file tool did not announce (shell, subagents, MCP) and for `suggest`. */
+function skillAdvice(files, e = {}) {
+  const lines = unloadedSkills(files, e).map(({ rel, root, found }) =>
+    `- \`${rel}\` (${root}): ${found.map(({ skill, local }) => (local ? `\`${skill}\` (\`${local}\`)` : `\`${skill}\``)).join(", ")}`)
+  return lines.length
+    ? `Skill suggestions from sdlc.json. Use those relevant to the task and proceed with repo guidance if a skill is unavailable:\n${lines.join("\n")}`
     : null
+}
+
+/** Before an edit: advice that arrived after the write was ignored in practice (0 of 39 in one project's logs), so the
+ *  first edit of a mapped file is refused once, naming every unloaded skill of the whole edit in one refusal. Each
+ *  skill is refused once per agent and session, so a retry always passes and the gate can never wedge a session. */
+function skillGate(e) {
+  const hits = unloadedSkills(e.files, e)
+  if (!hits.length) return null
+  const seen = new Set()
+  const found = hits.flatMap(({ root, found }) => found.filter(({ skill }) => !seen.has(skill) && seen.add(skill)).map((f) => ({ ...f, root })))
+  const paths = found.filter((f) => f.local).map((f) => join(f.root, f.local))
+  return {
+    decision: "deny",
+    reason: `sdlc.json maps the files of this edit to skills this agent has not loaded: ${found.map((f) => `\`${f.skill}\``).join(", ")}. ` +
+      (paths.length ? `If the Skill tool does not list one, Read its SKILL.md instead: ${paths.join(", ")}. ` : "") +
+      "Load each one that applies, or say in one line why it does not, then retry the same edit: it passes.",
+  }
 }
 
 // ---- check -----------------------------------------------------------------------------------
@@ -674,11 +701,13 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   writeFileSync(stateFile, JSON.stringify(state))
   // The paths are said up front: agents fall back to the skill's defaults when the repo set its own.
   const problems = []
+  let providers // shortcut: the first readable repo's providers name the stage skills; list them per repo if repos differ
   const where = roots.map((r) => {
     const name = posixRelative(base, r) || "."
     let c, p
     try {
       c = loadConfig(r)
+      providers ??= c.providers ?? {}
       p = configProblems(r, c)
     } catch {
       return `${name} (sdlc.json unreadable: fix it)` // one bad repo must not drop the pointer for all
@@ -688,7 +717,20 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   })
   const fix = problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : ""
   // Lane S is spelled out here so a copy or config edit does not load the whole skill.
-  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${fix}`
+  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${fix}`
+}
+
+// The skill's Roles table, here too: in practice the stage skills went unused in sessions that never loaded `sdlc`.
+const STAGES = [["intent", "lane L intent"], ["spec", "spec"], ["plan", "plan"], ["debug", "a bug"], ["ui-new", "a new page"]]
+const DEFAULT_PROVIDERS = {
+  intent: "superpowers:brainstorming", spec: "superpowers:brainstorming", plan: "superpowers:writing-plans",
+  debug: "superpowers:systematic-debugging", "ui-new": "hallmark",
+}
+function stageSkills(providers) {
+  const named = STAGES.map(([role, when]) => [when, providers[role] ?? DEFAULT_PROVIDERS[role]])
+    .filter(([, s]) => typeof s === "string" && s && s !== "inline")
+    .map(([when, s]) => `${when} \`${s}\``)
+  return named.length ? ` Stage skills: ${named.join(", ")}.` : ""
 }
 
 // ---- output: one adapter per host -------------------------------------------------------------

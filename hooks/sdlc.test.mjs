@@ -193,6 +193,16 @@ test("start points Claude at the sdlc skill only in opted-in workspaces", () => 
   assert.equal(start({ cwd: mkdtempSync(join(tmpdir(), "sdlc-none-")) }), null)
 })
 
+test("start names the stage skills, so they are known before the sdlc skill loads; sdlc.json overrides them", () => {
+  const m = start({ cwd: repo({}) })
+  assert.match(m, /superpowers:brainstorming/)
+  assert.match(m, /superpowers:writing-plans/)
+  assert.match(m, /superpowers:systematic-debugging/)
+  const own = start({ cwd: repo({ providers: { debug: "my-debug", plan: "inline" } }) })
+  assert.match(own, /`my-debug`/)
+  assert.doesNotMatch(own, /writing-plans/)
+})
+
 test("start names where artifacts and debt go, from sdlc.json or the defaults", () => {
   assert.match(start({ cwd: repo({}) }), /artifacts in docs\/work\/<date>-<slug>\/, debt in docs\/debt\.md/)
   const own = start({ cwd: repo({ artifacts: "plans", debt: "TODO.md" }) })
@@ -844,22 +854,31 @@ const routed = (extra = {}) => {
   }
 }
 
-test("mapped skills advise after a multi-file patch without blocking it", () => {
+test("a multi-file patch is refused once, naming every missing skill; the retry passes", () => {
   const r = routed()
   const input = {
-    cwd: r.root, session_id: "multi-advisory", tool_name: "apply_patch",
+    cwd: r.root, session_id: `multi-gate-${process.pid}-${Date.now()}`, tool_name: "apply_patch",
     tool_input: { patch: "*** Begin Patch\n*** Add File: app/page.tsx\n+ok\n*** Add File: app/db/schema.sql\n+ok\n*** End Patch" },
   }
-  assert.equal(guard(input), null)
+  const first = guard(input)
+  assert.equal(first.decision, "deny")
+  assert.match(first.reason, /vercel-react-best-practices/)
+  assert.match(first.reason, /`bar`/)
+  assert.equal(guard(input), null) // once per skill: the refusal can never wedge a session
   mkdirSync(join(r.root, "app/db"), { recursive: true })
   writeFileSync(join(r.root, "app/page.tsx"), "ok")
   writeFileSync(join(r.root, "app/db/schema.sql"), "ok")
-  const out = execFileSync("node", [SCRIPT, "check"], { input: JSON.stringify(input), encoding: "utf8" })
-  const notice = JSON.parse(out).hookSpecificOutput.additionalContext
-  assert.match(notice, /Skill suggestions/)
-  assert.match(notice, /vercel-react-best-practices/)
-  assert.match(notice, /`bar`/)
-  assert.equal(check(input), null)
+  assert.equal(check(input), null) // the refusal already named them
+})
+
+test("files written outside the file tools still get the advice after the fact", () => {
+  const r = routed()
+  const call = { session_id: `bash-advice-${process.pid}-${Date.now()}`, tool_use_id: `b${Math.random()}`, tool_name: "Bash", tool_input: { command: "node gen.mjs" }, cwd: r.root }
+  const hook = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(call), encoding: "utf8" }).stdout
+  assert.equal(hook("guard").trim(), "") // a shell command is never gated
+  mkdirSync(join(r.root, "app"), { recursive: true })
+  writeFileSync(join(r.root, "app/page.tsx"), "ok")
+  assert.match(hook("bash"), /vercel-react-best-practices/)
 })
 
 test("skill preflight can inspect a planned file without opening an edit or consuming the hint", () => {
@@ -867,7 +886,7 @@ test("skill preflight can inspect a planned file without opening an edit or cons
   const suggest = () => execFileSync("node", [SCRIPT, "suggest", "app/new.tsx"], { cwd: r.root, encoding: "utf8" })
   assert.match(suggest(), /vercel-react-best-practices/)
   assert.match(suggest(), /vercel-react-best-practices/)
-  assert.equal(r.edit("app/new.tsx"), null)
+  assert.equal(r.edit("app/new.tsx").decision, "deny")
 })
 
 test("skill preflight points directly to repo-local skill content", () => {
@@ -879,12 +898,38 @@ test("skill preflight points directly to repo-local skill content", () => {
   assert.match(output, /\.agents\/skills\/bar\/SKILL\.md/)
 })
 
-test("skill routing: mapped edits proceed and advice appears once per skill", () => {
+test("skill routing: the first mapped edit is refused once; a loaded skill or the retry passes", () => {
   const r = routed()
-  assert.equal(r.edit("app/page.tsx"), null)
-  assert.match(r.advice("app/page.tsx"), /vercel-react-best-practices/)
+  assert.equal(r.edit("lib/a.ts"), null)
+  assert.equal(r.edit("app/page.tsx").decision, "deny")
+  assert.equal(r.edit("app/other.tsx"), null)
   assert.equal(r.advice("app/other.tsx"), null)
-  assert.equal(r.advice("lib/a.ts"), null)
+  const loaded = routed()
+  loaded.skill("vercel-react-best-practices")
+  assert.equal(loaded.edit("app/page.tsx"), null)
+  assert.equal(loaded.edit("app/db/x.sql").decision, "deny") // another mapped skill is still missing
+})
+
+test("skill routing: when the once-only mark cannot be written, neither the gate nor the advice repeats", () => {
+  const r = routed()
+  const keys = ["TMPDIR", "TMP", "TEMP"]
+  const saved = keys.map((k) => process.env[k])
+  for (const k of keys) process.env[k] = join(r.root, "no-such-dir")
+  try {
+    assert.equal(r.edit("app/page.tsx"), null) // a refusal it cannot record would come back on every retry
+    assert.equal(r.edit("app/page.tsx"), null) // the advice shares unloadedSkills, so it stays silent the same way
+  } finally {
+    keys.forEach((k, i) => (saved[i] === undefined ? delete process.env[k] : (process.env[k] = saved[i])))
+  }
+})
+
+test("skill routing: the refusal gives a repo-local skill's absolute path to Read when the host does not list it", () => {
+  const r = routed()
+  mkdirSync(join(r.root, ".agents/skills/bar"), { recursive: true })
+  writeFileSync(join(r.root, ".agents/skills/bar/SKILL.md"), "# project rule")
+  const why = reason(r.edit("app/db/x.sql"))
+  assert.ok(why.includes(join(r.root, ".agents/skills/bar/SKILL.md")), why)
+  assert.match(why, /Read/)
 })
 
 test("skill routing: qualified skill calls suppress only the matching provider", () => {

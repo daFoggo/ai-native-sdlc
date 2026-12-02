@@ -88,11 +88,13 @@ steps whose evidence a change touched (`## Flows touched`) and evidence files th
 those steps into its Areas of concern. The package lists files under `artifacts` instead of inlining them: the
 spec and plan reach the reviewer by path.
 
-`skills` maps paths to optional skill suggestions. Once you know the paths, run
-`node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]` from your working directory to see matches, including
-planned files. After a tool writes files, SDLC groups fresh suggestions into one message and remembers them
-per repo, skill and agent. On hosts that report Skill calls, already-loaded skills are omitted. Choose what
-fits the task and use repo guidance when a skill is unavailable.
+`skills` maps paths to the skills an agent should load before editing them. The first edit of a mapped file is
+refused once, naming every unloaded skill of that edit in one message, with the absolute path of a repo-local
+`SKILL.md` to read when the host does not list the skill (a session opened in a parent folder of several repos).
+The retry passes, so the gate holds once per repo, skill and agent and never repeats. Files written another way
+(a shell command, an MCP tool) get the same list as advice after the write. On hosts that report Skill calls,
+already-loaded skills are skipped. `node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]` shows the matches for
+planned files without using up the gate.
 
 `models` maps a subagent type to the model it runs on. On Claude Code the guard hook rewrites every `Agent` call
 that names that type, so the choice holds on every machine instead of depending on the agent passing `model`.

@@ -64,9 +64,19 @@ one runs for dozens of turns.
      commands that need a named person (migrations, infra, production deploys), `tests` globs for fix mode,
      `riskyPaths` that force lane L. Secret scanning is on unless `"secrets": false`.
    - `skills` maps code paths to the skills the repo installs for them (`{ "glob": "apps/**/*.tsx", "skill":
-     "vercel-react-best-practices" }`): the guard refuses the first edit of a matching file once until the agent
-     loads that skill. Map only skills the model can invoke (no `disable-model-invocation: true`; those are
-     refused by the host), and only where the skill's own description names that code.
+     "vercel-react-best-practices" }`): the guard refuses the first edit of a matching file once, naming every
+     skill of that edit the agent has not loaded. Map only skills the model can invoke (no
+     `disable-model-invocation: true`; those are refused by the host), and only where the skill's own description
+     names that code. Keep repo skills in `.agents/skills/` (with `.claude/skills/` pointing at it): the refusal
+     gives that path to Read when a session opened in a parent folder does not list them. A skill from a shared
+     library the host does not load (an on-demand archive) is linked into the repo's `.agents/skills/` to be mapped.
+   - A web frontend (HTML, CSS, client-side JS in any framework) maps its UI files to `modern-web-guidance`
+     (Google's plugin: `claude plugin marketplace add GoogleChrome/modern-web-guidance`, then
+     `claude plugin install modern-web-guidance@googlechrome`; other hosts: `npx skills add
+     GoogleChrome/modern-web-guidance`). Put the repo's Baseline target in CLAUDE.md / AGENTS.md as one line ("This
+     project's Baseline target is Widely available", or the year its browser support allows). Run
+     `npx modern-web-guidance@latest legacy-scan <src> --json` once here and list what it finds as debt; it has no
+     CI exit codes yet, so it is not a `check`.
    - Machine-only values (a PATH prefix such as `"pathPrepend": ["~/.local/node/bin"]`) go in
      `sdlc.local.json` beside it, gitignored.
 6. **`REVIEW.md`** at the root from `../sdlc/templates/REVIEW.md`, with the repo's vendored paths and what its
