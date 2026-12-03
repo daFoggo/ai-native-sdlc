@@ -234,3 +234,32 @@ test("board: a failure is one line on stderr and exit 1, not a stack trace", () 
   assert.match(out.stderr, /^sdlc board failed: /)
   assert.doesNotMatch(out.stderr, /\n\s+at /)
 })
+
+test("aggregate: plugin use counts plugin:skill loads and flags installed plugins never loaded", () => {
+  const events = [ev(1, { ev: "load", skill: "modern-web-guidance:modern-web-guidance", via: "skill" }), ev(2, { ev: "load", skill: "modern-web-guidance:modern-web-guidance", via: "skill" }),
+    ev(1, { ev: "load", skill: "dataviz", via: "skill" })]
+  const { used, idle } = view(events, { installed: ["modern-web-guidance", "superpowers", "ponytail"] }).plugins
+  assert.deepEqual(used.map((p) => [p.name, p.loads, p.installed]), [["modern-web-guidance", 2, true]]) // a bare skill name is no plugin
+  assert.deepEqual(idle, [{ name: "ponytail", hook: true }, { name: "superpowers", hook: false }])
+})
+
+test("aggregate: verdicts answer the four questions with a status", () => {
+  const empty = view([ev(1, { ev: "start" })]).verdicts
+  assert.deepEqual(empty.map((x) => x.q), ["Are skills used?", "Is review worth its cost?", "Is the plugin in the way?", "Are installed plugins used?"])
+  assert.equal(empty[0].status, "none")
+  assert.equal(empty[2].status, "good")
+  const events = [
+    ev(1, { ev: "gate", skills: ["a"], agent: "main", session: "x" }), ev(1, { ev: "load", skill: "a", agent: "main", session: "x" }),
+    ev(1, { ev: "gate", skills: ["b"], agent: "main", session: "x" }),
+    ev(1, { ev: "review", mode: "full", model: "opus", id: "r1" }), ev(1, { ev: "reviewed", id: "r1", tokens: 3000, must: 1, should: 2, minor: 0 }),
+    ev(1, { ev: "error", mode: "check" }),
+  ]
+  const v = view(events, { installed: ["superpowers"] }).verdicts
+  assert.equal(v[0].status, "warn") // 1 of 2 read = 50%
+  assert.match(v[0].text, /1 of 2 times \(50%\)/)
+  assert.equal(v[1].status, "good")
+  assert.match(v[1].text, /found 3 must\/should issues \(1,000 reviewer tokens per issue\)/)
+  assert.equal(v[2].status, "bad") // a hook error
+  assert.equal(v[3].status, "warn")
+  assert.match(v[3].facts[0], /superpowers/)
+})

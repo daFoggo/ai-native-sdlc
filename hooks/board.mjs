@@ -74,8 +74,66 @@ function sessionSummary(id, list, reviewed, dispatched) {
   }
 }
 
+const HOOK_ONLY = new Set(["ponytail"]) // works through hooks: never loads a skill, so "no load" says nothing about it
+
+/** Skill loads grouped by the plugin in `plugin:skill`; installed plugins with no load are idle. */
+function pluginUse(loads, installed) {
+  const by = new Map()
+  for (const e of loads) {
+    const name = String(e.skill).includes(":") ? String(e.skill).split(":")[0] : null
+    if (!name) continue
+    const row = by.get(name) ?? { name, loads: 0, skills: new Set(), last: e.t }
+    row.loads++
+    row.skills.add(bareSkill(e.skill))
+    if (e.t > row.last) row.last = e.t
+    by.set(name, row)
+  }
+  const used = [...by.values()].map((r) => ({ name: r.name, loads: r.loads, skills: [...r.skills].sort(), last: minute(r.last), installed: installed.includes(r.name) }))
+    .sort((a, b) => b.loads - a.loads || a.name.localeCompare(b.name))
+  const idle = installed.filter((n) => !by.has(n)).map((name) => ({ name, hook: HOOK_ONLY.has(name) })).sort((a, b) => a.name.localeCompare(b.name))
+  return { used, idle }
+}
+
+/** One sentence and a status per question the page answers. status: good | warn | bad | none (not enough data). */
+function verdicts(v, { evs, rows }) {
+  const gated = v.skills.reduce((n, s) => n + s.gated, 0)
+  const read = v.skills.reduce((n, s) => n + s.loaded, 0)
+  const pct = gated ? Math.round((100 * read) / gated) : null
+  const never = v.skills.filter((s) => !s.loaded).map((s) => s.skill)
+  const skills = pct === null
+    ? { status: "none", text: "No skill was gated in 14 days, so there is nothing to judge yet." }
+    : { status: pct >= 80 ? "good" : pct >= 50 ? "warn" : "bad", text: `Agents read the skill they were told to read ${read} of ${gated} times (${pct}%).`, facts: never.length ? [`never read: ${never.slice(0, 5).join(", ")}`] : [] }
+
+  const counted = rows.filter((r) => r.must !== null && r.should !== null)
+  const found = counted.reduce((n, r) => n + r.must + r.should, 0)
+  const tokens = rows.reduce((n, r) => n + (r.tokens ?? 0), 0)
+  const review = !rows.length ? { status: "none", text: "No review round in 14 days." }
+    : !counted.length ? { status: "none", text: `${times(rows.length)} reviewed, but no round recorded its findings yet.` }
+    : { status: found === 0 && counted.length >= 3 ? "warn" : found ? "good" : "none",
+      text: found ? `${counted.length} rounds found ${found} must/should issues (${Math.round(tokens / found).toLocaleString("en-US")} reviewer tokens per issue).`
+        : `${counted.length} rounds found no must/should issue${counted.length >= 3 ? ": the cost bought nothing yet" : ""}.`,
+      facts: [`${tokens.toLocaleString("en-US")} reviewer tokens in total`] }
+
+  const blocks = v.kpi.blocks.reduce((n, x) => n + (x ?? 0), 0)
+  const refusals = v.kpi.refusals.reduce((n, x) => n + (x ?? 0), 0)
+  const errors = v.kpi.errors.reduce((n, x) => n + (x ?? 0), 0)
+  const checks = of(evs, "check")
+  const p90 = quantile(checks.map((e) => e.ms).filter((x) => typeof x === "number"), 0.9)
+  const way = !evs.length ? { status: "none", text: "No session in 14 days." }
+    : { status: errors || blocks >= 3 ? "bad" : refusals >= 5 || (p90 ?? 0) > 10 ? "warn" : "good",
+      text: errors || blocks || refusals ? `The plugin refused ${times(refusals)}, blocked Stop ${times(blocks)} and failed ${times(errors)} in 14 days.` : "No refusal, block or error in 14 days.",
+      facts: p90 === null ? [] : [`after-edit check p90 ${p90} s`] }
+
+  const { used, idle } = v.plugins
+  const quiet = idle.filter((p) => !p.hook)
+  const plugins = { status: quiet.length ? "warn" : used.length ? "good" : "none",
+    text: used.length ? `${used.length} plugin${used.length === 1 ? "" : "s"} loaded a skill (${used.map((p) => `${p.name} ${p.loads}`).join(", ")}).` : "No plugin loaded a skill in 14 days.",
+    facts: quiet.length ? [`installed, never used: ${quiet.map((p) => p.name).join(", ")}`] : [] }
+  return [{ q: "Are skills used?", ...skills }, { q: "Is review worth its cost?", ...review }, { q: "Is the plugin in the way?", ...way }, { q: "Are installed plugins used?", ...plugins }]
+}
+
 /** The page's data for one slice of events (all repos, or one). */
-function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched }) {
+function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched, installed }) {
   const split = now - 7 * DAY
   const weeks = [evs.filter((e) => e.ms_t > split), evs.filter((e) => e.ms_t <= split)]
   const known = (i, value) => (i && !lastKnown ? null : value)
@@ -135,6 +193,8 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched 
   const mine = repo === "all" ? missing : missing.filter((m) => m.where.some((w) => w === "user map" || w === `repo ${repo}`))
   const loadCount = Object.fromEntries(count(of(evs, "load"), (e) => String(e.skill)))
   const v = { kpi, skills, loads: loadCount, missing: mine, fresh, review: { summary, rounds: rows.slice(0, cap.rounds).map(({ session, ...r }) => r) }, friction, sessions }
+  v.plugins = pluginUse(of(evs, "load"), installed)
+  v.verdicts = verdicts(v, { evs, rows })
   v.suggestions = suggest(v, { evs, rows, bySession })
   return v
 }
@@ -169,7 +229,7 @@ function suggest(v, { evs, rows, bySession }) {
 }
 
 /** events: trace lines; missing: [{skill, where[]}]; fresh: skill names. Returns everything the page shows. */
-export function aggregate(events, { now = Date.now(), missing = [], fresh = [], bad = 0 } = {}) {
+export function aggregate(events, { now = Date.now(), missing = [], fresh = [], bad = 0, installed = [] } = {}) {
   const timed = events.map((e) => ({ ...e, ms_t: Date.parse(e.t) })).filter((e) => Number.isFinite(e.ms_t)).sort((a, b) => a.ms_t - b.ms_t)
   const first = timed[0]
   // Weeks are compared from the first `start` event: a 0.6.x trace has gates and loads but none of the other kinds, and
@@ -183,7 +243,7 @@ export function aggregate(events, { now = Date.now(), missing = [], fresh = [], 
   for (const e of evs) if (e.ev === "start" && e.v && versions.at(-1)?.v !== String(e.v)) versions.push({ v: String(e.v), from: e.t })
   const repos = [...count(evs.filter((e) => typeof e.repo === "string" && e.repo), (e) => e.repo).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([r]) => r)
   const dispatched = new Set(timed.filter((e) => e.ev === "review" && e.id).map((e) => e.id))
-  const ctx = { now, lastKnown, missing, fresh, reviewed, dispatched }
+  const ctx = { now, lastKnown, missing, fresh, reviewed, dispatched, installed }
   const byRepo = { all: view(evs, { ...ctx, repo: "all" }) }
   for (const r of repos) byRepo[r] = view(evs.filter((e) => e.repo === r), { ...ctx, repo: r })
   // A session is shown whole whichever repo filter lists it; each is stored once.
@@ -245,12 +305,20 @@ function mapHealth(now) {
   return { missing, fresh, maps, inventory: [...inventory].map(([skill, uses]) => ({ skill, uses })).sort((a, b) => a.skill.localeCompare(b.skill)) }
 }
 
+/** Plugin names from Claude Code's installed_plugins.json ("name@marketplace" keys); none when the file is absent. */
+function installedPlugins() {
+  try {
+    const j = JSON.parse(readFileSync(join(userHome(), ".claude", "plugins", "installed_plugins.json"), "utf8"))
+    return Object.keys(j.plugins ?? {}).map((k) => k.split("@")[0])
+  } catch { return [] }
+}
+
 /** Writes ~/.sdlc/board.html (under SDLC_HOME when set) and returns its path. */
 export function board({ now = Date.now() } = {}) {
   const home = userHome()
   const { events, bad } = readTrace(home)
   const { maps, inventory, ...health } = mapHealth(now)
-  const data = { ...aggregate(events, { now, bad, ...health }), maps, inventory, cmd: `node "${fileURLToPath(new URL("./sdlc.mjs", import.meta.url))}" board` }
+  const data = { ...aggregate(events, { now, bad, installed: installedPlugins(), ...health }), maps, inventory, cmd: `node "${fileURLToPath(new URL("./sdlc.mjs", import.meta.url))}" board` }
   const json = JSON.stringify(data).replaceAll("<", "\\u003c") // no "</script>" can close the data block
   const html = readFileSync(new URL("./board.html", import.meta.url), "utf8").replace("/*DATA*/null", () => json)
   const file = join(home, ".sdlc", "board.html")

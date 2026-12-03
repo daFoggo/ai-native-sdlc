@@ -54,6 +54,10 @@ footer { color: var(--soft); font-size: .85rem; }
 .tablist button[aria-selected="true"] { color: var(--ink); }
 .tablist button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 -1px; border-block-end: 3px solid var(--ink); }
 @media (hover: hover) and (pointer: fine) { .tablist button:hover { background: var(--wash); } }
+.verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 8px; }
+.verdicts > div { border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 8px 10px; }
+.verdicts > .good { border-left-color: var(--good); } .verdicts > .warn { border-left-color: var(--warn); } .verdicts > .bad { border-left-color: var(--bad); }
+.verdicts h3 { margin: 0; } .verdicts p { margin: .25rem 0 0; } .verdicts .facts { color: var(--soft); font-size: .85rem; }
 .panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .panel[hidden] { display: none; }
 .find { width: 100%; max-width: 24rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-height: 36px; margin: .25rem 0 .5rem; }
@@ -74,23 +78,25 @@ footer { color: var(--soft); font-size: .85rem; }
 <main id="main" hidden>
   <div class="tablist" id="tabs" focusgroup="tablist nomemory" aria-label="Board sections">
     <button type="button" id="tab-overview" aria-selected="true" focusgroupstart>Overview</button>
-    <button type="button" id="tab-work" aria-selected="false">Skills for work</button>
-    <button type="button" id="tab-all" aria-selected="false">All skills</button>
+    <button type="button" id="tab-skills" aria-selected="false">Skills</button>
+    <button type="button" id="tab-plugins" aria-selected="false">Plugins</button>
     <button type="button" id="tab-review" aria-selected="false">Review</button>
     <button type="button" id="tab-friction" aria-selected="false">Friction</button>
     <button type="button" id="tab-sessions" aria-selected="false">Sessions</button>
   </div>
   <div class="panel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" data-tab="overview">
-    <section aria-labelledby="h-sug"><h2 id="h-sug">Suggestions</h2><div id="sug"></div></section>
-    <section aria-labelledby="h-kpi"><h2 id="h-kpi">This week against last week</h2><dl class="kpis" id="kpi"></dl></section>
+    <section aria-labelledby="h-ver"><h2 id="h-ver">Verdict, last 14 days</h2><div class="verdicts" id="ver"></div></section>
+    <section aria-labelledby="h-sug"><h2 id="h-sug">Fix next</h2><div id="sug"></div></section>
+    <section aria-labelledby="h-kpi"><h2 id="h-kpi">The numbers: this week against last week</h2><dl class="kpis" id="kpi"></dl></section>
   </div>
-  <div class="panel" role="tabpanel" aria-labelledby="tab-work" hidden="until-found" data-tab="work">
-    <section aria-labelledby="h-map"><h2 id="h-map">Which skill is for which work</h2>
-      <p class="muted">When an agent edits the kind of work in the left column, it must first read the skill beside it. The right column says whether that happened.</p><div id="map"></div></section>
-    <section aria-labelledby="h-skills"><h2 id="h-skills">Did agents read the skills they were told to read? (14 days)</h2><div id="skills"></div></section>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-skills" hidden="until-found" data-tab="skills">
+    <section aria-labelledby="h-map"><h2 id="h-map">Which work has which skill?</h2>
+      <p class="muted">When an agent edits the kind of work on the left, it must first read the skill beside it. The last column says if it did.</p><div id="map"></div></section>
+    <section aria-labelledby="h-inv"><h2 id="h-inv">Which skills have no work?</h2><div id="inv"></div></section>
+    <section aria-labelledby="h-skills"><h2 id="h-skills">Were the skills read?</h2><div id="skills"></div></section>
   </div>
-  <div class="panel" role="tabpanel" aria-labelledby="tab-all" hidden="until-found" data-tab="all">
-    <section aria-labelledby="h-inv"><h2 id="h-inv">All your skills</h2><div id="inv"></div></section>
+  <div class="panel" role="tabpanel" aria-labelledby="tab-plugins" hidden="until-found" data-tab="plugins">
+    <section aria-labelledby="h-plug"><h2 id="h-plug">Which plugins were used? (14 days)</h2><div id="plug"></div></section>
   </div>
   <div class="panel" role="tabpanel" aria-labelledby="tab-review" hidden="until-found" data-tab="review">
     <section aria-labelledby="h-review"><h2 id="h-review">Review: model, tokens, findings (14 days)</h2><div id="review"></div></section>
@@ -141,13 +147,18 @@ const table = (caption, cols, rows, empty) => {
 }
 const N = (label) => ({ label, cls: "n" })
 const NAME = (label) => ({ label, cls: "name" })
+const put = (id, ...kids) => $(id).replaceChildren(...kids.filter(Boolean)) // a null child would print "null"
 const both = (pair) => pair.map(num).join(" / ")
 
 function render(key) {
   const v = D.byRepo[key] || D.byRepo.all
+  const word = { good: "OK", warn: "Look at this", bad: "Problem", none: "Not enough data" }
+  $("ver").replaceChildren(...v.verdicts.map((x) => h("div", { class: x.status },
+    h("h3", null, x.q), h("p", null, h("strong", { class: x.status === "none" ? "muted" : x.status }, word[x.status] + ". "), x.text),
+    ...(x.facts || []).map((f) => h("p", { class: "facts" }, f)))))
   $("sug").replaceChildren(v.suggestions.length
     ? h("ol", null, v.suggestions.map((s) => h("li", null, s)))
-    : h("p", { class: "muted" }, "No suggestions: nothing crossed a threshold."))
+    : h("p", { class: "muted" }, "Nothing to fix: no threshold was crossed."))
 
   // One row per kind of work; several skills for the same work share the row.
   const keys = key === "all" ? Object.keys(D.maps || {}) : (D.maps && D.maps[key] ? [key] : [])
@@ -210,13 +221,24 @@ function render(key) {
   $("skills").replaceChildren(
     table("Per skill: times an agent was stopped until it read the skill, and whether it then did", [NAME("skill"), N("told to read"), N("then read it"), N("never read it")],
       v.skills.map((s) => [s.skill, num(s.gated), num(s.loaded), h("span", { class: s.never && !s.loaded ? "warn" : null }, num(s.never))]), "No skill was gated in these 14 days."),
-    h("h3", null, "Skills a map asks for that are not installed"),
+    h("h3", null, "Named in a map but not installed"),
     v.missing.length ? h("ul", null, v.missing.map((m) => h("li", null, h("span", { class: "bad" }, "! "), `${m.skill} (${m.where.join(", ")})`))) : h("p", { class: "muted" }, "None."),
-    h("h3", null, "Skills installed since the last session that no map uses (map one only if it fits your code)"),
+    h("h3", null, "Installed since the last session, in no map (add one only if it fits your code)"),
     v.fresh.length ? h("p", null, v.fresh.join(", ")) : h("p", { class: "muted" }, "None."))
 
+  const pl = v.plugins
+  const mwg = pl.used.find((p) => p.name === "modern-web-guidance")
+  const instMwg = pl.idle.some((p) => p.name === "modern-web-guidance")
+  $("plug").replaceChildren(
+    h("p", null, pl.used.length + " plugin" + (pl.used.length === 1 ? "" : "s") + " loaded a skill. A plugin counts as used when an agent loaded one of its skills (name shaped plugin:skill)."),
+    h("p", { class: mwg ? "good" : instMwg ? "warn" : "muted" }, mwg ? `Modern Web Guidance: yes, ${mwg.loads} load${mwg.loads === 1 ? "" : "s"}, last ${when(mwg.last)}.` : instMwg ? "Modern Web Guidance: installed, never loaded in these 14 days." : "Modern Web Guidance: not installed."),
+    table("Plugins that were used", [NAME("plugin"), N("loads"), NAME("skills loaded"), NAME("last used")],
+      pl.used.map((p) => [p.name, num(p.loads), p.skills.join(", "), when(p.last)]), "No plugin skill was loaded in these 14 days."),
+    h("h3", null, "Installed, never loaded (" + pl.idle.length + ")"),
+    pl.idle.length ? h("ul", null, pl.idle.map((p) => h("li", null, p.name, p.hook ? h("span", { class: "muted" }, " (works through hooks: no load is expected)") : h("span", { class: "warn" }, " (consider removing it)")))) : h("p", { class: "muted" }, "None."))
+
   const r = v.review
-  $("review").replaceChildren(
+  put("review", 
     table("Mean per round, by round type and the model it ran on", [NAME("mode / model"), N("rounds"), N("tokens"), N("lines"), N("must"), N("should"), N("minor")],
       r.summary.map((s) => [`${s.mode} / ${s.model}`, num(s.rounds), num(s.tokens), num(s.lines), num(s.must), num(s.should), num(s.minor)]), "No review round in these 14 days."),
     r.rounds.length ? h("h3", null, `Rounds (newest ${r.rounds.length})`) : null,
@@ -228,7 +250,7 @@ function render(key) {
   const f = v.friction
   const kinds = Object.entries(f.deny)
   const stats = (s, extra) => (s ? [num(s.runs), num(s.fail), num(s[extra]), sec(s.p50), sec(s.p90)] : [dash, dash, dash, dash, dash])
-  $("friction").replaceChildren(
+  put("friction", 
     table("Refusals by kind: this week / last week", [NAME("kind"), N("count")], kinds.map(([kind, pair]) => [kind, both(pair)]), "No refusal in these 14 days."),
     table("Verify at Stop", [NAME("week"), N("runs"), N("failed"), N("blocked Stop"), N("p50"), N("p90")],
       [["this week", ...stats(f.verify[0], "blocked")], ["last week", ...stats(f.verify[1], "blocked")]], ""),
