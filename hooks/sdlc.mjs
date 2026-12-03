@@ -17,7 +17,7 @@
 // Without one the process modes exit 0 and print nothing. Skill routing by stack (hooks/stacks.json) and the skill trace
 // (`read`, `trace` modes) work in any repo: they only suggest skills found on this machine, once per skill and session.
 
-import { execFileSync, spawnSync } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -54,6 +54,13 @@ export function repoOf(dir) {
   } catch {
     return null
   }
+}
+
+/** Opens a file in the default app, detached. A machine with no opener just keeps the printed path.
+ *  Windows uses explorer, not `cmd /c start`: cmd would split a path holding `&` or expand `%`. */
+function openFile(file) {
+  const [cmd, args] = process.platform === "win32" ? ["explorer.exe", [file]] : [process.platform === "darwin" ? "open" : "xdg-open", [file]]
+  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => {}).unref()
 }
 
 const matches = (rel, globs) => [globs].flat().some((g) => matchesGlob(rel, g))
@@ -1327,13 +1334,21 @@ function main() {
     console.log(traceReport({ all: arg === "--all", session: arg && arg !== "--all" ? arg : undefined }))
     return
   }
-  if (mode === "board")
-    return import("./board.mjs").then((m) => console.log(m.board())).catch((e) => {
+  if (mode === "board") {
+    // `board [repo] [--open]`: the page opens on the named repo, else on the repo of the current folder
+    const args = process.argv.slice(3)
+    const repo = args.find((a) => !a.startsWith("--")) ?? repoOf(process.cwd())
+    return import("./board.mjs").then((m) => {
+      const file = m.board({ repo })
+      console.log(file)
+      if (args.includes("--open")) openFile(file)
+    }).catch((e) => {
       trace({ ev: "error", mode: "board" })
       process.stderr.write(`sdlc board failed: ${e.message}
 `)
       process.exitCode = 1
     })
+  }
   if (mode === "fix") {
     const root = findRoot(process.cwd())
     if (!root) return console.log("No sdlc.json above this folder.")

@@ -112,7 +112,9 @@ and how, and what was gated but never loaded: proof of what the agent decided, w
 
 ### The board
 
-`node <plugin-root>/hooks/sdlc.mjs board` writes `~/.sdlc/board.html` and prints its path. Open it in a browser. It is one
+On Claude Code, type `/sdlc:board`: it writes `~/.sdlc/board.html` and opens it on the repo of the current folder. Elsewhere,
+run `node <plugin-root>/hooks/sdlc.mjs board [repo] [--open]`: it prints the path, and `--open` opens it in the default
+browser. The page opens on the named repo, else on the repo of the current folder, else on all repos. It is one
 file with no external request, and nothing runs in the background: run the command again for fresh numbers. It covers
 the last 14 days on this machine, compares the last 7 days with the 7 before, and filters by repo. It answers three
 questions:

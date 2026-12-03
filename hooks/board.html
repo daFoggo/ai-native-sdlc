@@ -315,7 +315,8 @@ tabs.forEach((t, i) => {
 for (const p of panels) p.addEventListener("beforematch", () => select("tab-" + p.dataset.tab, false)) // find-in-page opened it
 const wanted = "tab-" + location.hash.slice(1)
 select(tabs.some((t) => t.id === wanted) ? wanted : "tab-overview", false)
-if (D.starts) { $("main").hidden = false; render("all") } else $("empty").hidden = false
+if (D.pick) $("repo").value = D.pick
+if (D.starts) { $("main").hidden = false; render(D.pick || "all") } else $("empty").hidden = false
 </script>
 </body>
 </html>

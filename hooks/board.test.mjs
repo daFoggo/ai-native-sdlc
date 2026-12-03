@@ -263,3 +263,21 @@ test("aggregate: verdicts answer the four questions with a status", () => {
   assert.equal(v[3].status, "warn")
   assert.match(v[3].facts[0], /superpowers/)
 })
+
+test("board: run inside a repo, the page opens on that repo; elsewhere, or for a repo with no data, on all", () => {
+  const home = homeWith([JSON.stringify(ev(1, { ev: "start", v: "0.7.3", repo: "app" })), JSON.stringify(ev(1, { ev: "start", v: "0.7.3", repo: "web", session: "s2" }))])
+  const repo = join(BASE, "app")
+  mkdirSync(join(repo, ".git"), { recursive: true })
+  mkdirSync(join(repo, "src"), { recursive: true })
+  const run = (cwd, ...args) => {
+    const out = spawnSync("node", [SCRIPT, "board", ...args], { cwd, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+    assert.equal(out.status, 0, out.stderr)
+    return readFileSync(out.stdout.trim(), "utf8")
+  }
+  assert.match(run(join(repo, "src")), /"pick":"app"/)
+  assert.match(run(home, "web"), /"pick":"web"/) // named on the command line
+  assert.match(run(home), /"pick":null/) // not inside a repo
+  const empty = join(BASE, "quiet")
+  mkdirSync(join(empty, ".git"), { recursive: true })
+  assert.match(run(empty), /"pick":null/) // a repo with no events yet is not in the list
+})

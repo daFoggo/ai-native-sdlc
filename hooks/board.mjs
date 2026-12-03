@@ -313,12 +313,13 @@ function installedPlugins() {
   } catch { return [] }
 }
 
-/** Writes ~/.sdlc/board.html (under SDLC_HOME when set) and returns its path. */
-export function board({ now = Date.now() } = {}) {
+/** Writes ~/.sdlc/board.html (under SDLC_HOME when set) and returns its path. `repo` is the repo the page opens on. */
+export function board({ now = Date.now(), repo = null } = {}) {
   const home = userHome()
   const { events, bad } = readTrace(home)
   const { maps, inventory, ...health } = mapHealth(now)
   const data = { ...aggregate(events, { now, bad, installed: installedPlugins(), ...health }), maps, inventory, cmd: `node "${fileURLToPath(new URL("./sdlc.mjs", import.meta.url))}" board` }
+  data.pick = data.repos.includes(repo) ? repo : null // the repo the page opens on; null is all
   const json = JSON.stringify(data).replaceAll("<", "\\u003c") // no "</script>" can close the data block
   const html = readFileSync(new URL("./board.html", import.meta.url), "utf8").replace("/*DATA*/null", () => json)
   const file = join(home, ".sdlc", "board.html")
