@@ -142,6 +142,10 @@ The board is one HTML file that answers four questions about the last 14 days, c
 It covers every repo on the machine, with a repo filter. It makes no network request and runs nothing in the
 background, so run it again for fresh numbers. It suggests changes but never changes a file.
 
+Next to each map row the board lists skills "on hand" for that work, taken from `~/.agents/skills-library/INDEX.md`.
+Tag lines there `- **name** [P1]: when` or `[P2]` and a row shows its `also` skills and at most three P1 names, then a
+count; with no tags it shows the first twelve of the section.
+
 ## What the plugin stores
 
 All of it is on your machine.

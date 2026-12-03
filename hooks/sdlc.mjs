@@ -1210,20 +1210,25 @@ export function skillDirs() {
 /** The host lists no skill from the library, so without this line an agent finds one only if it guesses to look.
  *  Said every session: the path to the catalog is the one thing it cannot work out alone. */
 /** The library's INDEX.md as skill -> every skill in its `## Section` (itself included). Empty when there is no index
- *  or it has another shape. Feeds the skills "on hand" for a kind of work: advice, never a gate. */
+ *  or it has another shape. `section.lead` is its [P1] names in index order, null when no line in the file has a tier.
+ *  Feeds the skills "on hand" for a kind of work: advice, never a gate. */
 export function libraryGroups(home = userHome()) {
   const groups = new Map()
   let section = null
+  let tiered = false
   try {
     for (const l of readFileSync(join(home, ".agents", "skills-library", "INDEX.md"), "utf8").split(/\r?\n/)) {
-      if (l.startsWith("## ")) section = []
-      const m = section && l.match(/^- \*\*([^*]+)\*\*/)
+      if (l.startsWith("## ")) (section = []).lead = []
+      const m = section && l.match(/^- \*\*([^*]+)\*\*(?: \[(P\d)\])?/)
       if (m) {
         section.push(m[1])
+        if (m[2]) tiered = true
+        if (m[2] === "P1") section.lead.push(m[1])
         groups.set(m[1], section)
       }
     }
   } catch {} // no library
+  if (!tiered) for (const s of groups.values()) s.lead = null
   return groups
 }
 /** A map entry's `also`, when it is a list of names. */

@@ -229,7 +229,34 @@ test("board: each map row lists the skills on hand for its work: the library sec
   assert.deepEqual(bare.maps.demo[0].also, ["emil-design-eng", "impeccable"]) // no index: only what the entry names
 })
 
-test("board: a repo map skill that lives in the repo's own skills folder is not missing, and the page gets the map rows", () => {
+test("board: with a tiered index, a row shows `also` plus at most 3 P1 skills and only counts the rest", () => {
+  const home = homeWith([JSON.stringify(ev(1, { ev: "start" }))])
+  const names = ["req", "lead-d", "lead-c", "lead-b", "lead-a", "spec-1", "other-req", "other-lead", "only-req", "only-2"]
+  for (const s of names) mkdirSync(join(home, ".agents/skills-library", s), { recursive: true })
+  const line = (s, t) => `- **${s}** [${t}]: x`
+  writeFileSync(join(home, ".agents/skills-library/INDEX.md"), [
+    "## one (6)", line("req", "P1"), line("lead-d", "P1"), line("lead-c", "P1"), line("lead-b", "P1"), line("lead-a", "P1"), line("spec-1", "P2"),
+    "## two (2)", line("other-req", "P2"), line("other-lead", "P1"),
+    "## no lead (2)", line("only-req", "P2"), line("only-2", "P2"),
+  ].join("\n"))
+  const repo = mkdtempSync(join(BASE, "repo-"))
+  mkdirSync(join(repo, ".claude"), { recursive: true })
+  writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [
+    { glob: "**/*.tsx", skill: "req", also: ["lead-c"] },
+    { glob: "**/*.tsx", skill: "other-req" },
+    { glob: "**/*.py", skill: "only-req" },
+  ] }))
+  writeFileSync(join(home, ".sdlc/state.json"), JSON.stringify({ repos: { demo: repo } }))
+  const data = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
+  const [tsx, , py] = data.maps.demo
+  // `also` first, then P1 in index order, 3 at most across both sections and never twice
+  assert.deepEqual([tsx.also, tsx.alsoMore], [["lead-c", "lead-d", "lead-b"], 3])
+  assert.deepEqual([py.also, py.alsoMore], [[], 1])
+  // counted skills are still tied to the work
+  for (const s of ["lead-a", "spec-1", "other-lead", "only-2"]) assert.ok(data.inventory.find((x) => x.skill === s).uses.some((u) => u.onHand), s)
+})
+
+test("board: a repo map skill that lives in the repo's own skills folder is not missing, and the page gets the map rows",() => {
   const home = homeWith([JSON.stringify(ev(1, { ev: "start" }))])
   const repo = mkdtempSync(join(BASE, "repo-"))
   mkdirSync(join(repo, ".claude/skills/local-skill"), { recursive: true })

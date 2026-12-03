@@ -325,18 +325,23 @@ function mapHealth(now) {
     } catch {} // the repo moved or its config is broken: nothing to say about its map
   }
   // On hand for a kind of work: what its entries name in `also`, plus the library section of each skill it requires.
+  // A tiered index shows only `also` and 3 [P1] names; the rest of the section is counted.
   const groups = libraryGroups()
   const work = (m) => m.label ?? m.globs.join(", ")
-  const hands = new Map() // row -> every skill on hand; the row itself keeps the first 12 for the page
+  const hands = new Map() // row -> every skill on hand; the row itself keeps the few the page shows
   for (const rows of Object.values(maps)) {
     const byWork = Map.groupBy(rows, work)
     for (const list of byWork.values()) {
       const need = new Set(list.map((m) => m.skill))
       const hand = [...new Set(list.flatMap((m) => [...m.also, ...(groups.get(m.skill) ?? [])]))].filter((s) => !need.has(s)).sort()
+      const named = list.flatMap((m) => m.also).filter((s) => !need.has(s)) // read before the rows are overwritten below
+      const lead = [...new Set(list.flatMap((m) => groups.get(m.skill)?.lead ?? []))].filter((s) => !need.has(s)).slice(0, 3)
+      const tiered = list.some((m) => groups.get(m.skill)?.lead)
+      const shown = tiered ? [...new Set([...named, ...lead])] : hand.slice(0, 12) // untiered: a dozen of the section
       for (const m of list) {
         hands.set(m, hand)
-        m.also = hand.slice(0, 12) // the page shows a dozen and the count: one repo's FE work can match a whole section
-        m.alsoMore = hand.length - m.also.length
+        m.also = shown
+        m.alsoMore = hand.length - shown.length
       }
     }
   }
