@@ -121,6 +121,7 @@ On Claude Code, `/sdlc:board [repo]` builds the board and opens it. Everything e
 | `trace [--all \| <session>]` | Prints the skills gated and loaded in the latest session, a named one, or the last five. |
 | `suggest <file...>` | Prints the skills mapped to these files. |
 | `skills` | Lists installed skills that no stack map names. |
+| `doctor` | Checks every repo the plugin has seen for a stale `sdlc.json`: mapped skills that are not installed, globs that match no file, programs in `verify` and `check` that are not found, and the config problems session start reports. Changes nothing. Claude Code: `/sdlc:doctor`. Session start also runs the skill and glob checks, once per repo after the plugin version changes. |
 | `fix on \| off` | Turns fix mode on or off for the repo: test files become read-only, so a bug is fixed in the code, not in its test. |
 
 The `sdlc` skill also ships two scripts. [review-package.mjs](skills/sdlc/scripts/review-package.mjs) writes the
@@ -170,6 +171,7 @@ Set `SDLC_HOME` to keep `~/.sdlc` somewhere else.
 | `claude/agents/reviewer.md` | The fresh-context reviewer (Opus, read-only) |
 | `claude/agents/verifier.md` | Checks lane L behavior through the app, API or CLI before review (Sonnet, changes nothing) |
 | `commands/board.md` | `/sdlc:board` |
+| `commands/doctor.md` | `/sdlc:doctor` |
 | `hooks/sdlc.mjs` | Every hook and every CLI mode |
 | `hooks/board.mjs`, `hooks/board.html` | The board |
 | `hooks/stacks.json` | Stack detection and the skills for each stack |

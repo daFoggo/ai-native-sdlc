@@ -1464,3 +1464,48 @@ test("trace: the review dispatch carries its tool_use id", () => {
   guard({ tool_name: "Agent", tool_use_id: "toolu_9", tool_input: { prompt: "mode: full", description: "d", subagent_type: "sdlc:reviewer" }, cwd: repo({}) })
   assert.equal(events(home).find((e) => e.ev === "review").id, "toolu_9")
 })
+
+test("doctor: missing skills, dead globs and unknown programs; ignored files and repo skills are fine", () => {
+  const home = mkdtempSync(join(BASE, "doc-home-"))
+  const old = process.env.SDLC_HOME
+  process.env.SDLC_HOME = home
+  try {
+    const r = repo({
+      skills: [{ glob: "src/**", skill: "own" }, { glob: "gone/**", skill: "nowhere" }],
+      check: [{ glob: "**/*.js", run: "no-such-program-xyz {file}" }],
+      riskyPaths: ["auth/**", ".env"],
+      verify: "FOO=1 git --version",
+    })
+    for (const d of ["src", ".claude/skills/own"]) mkdirSync(join(r, d), { recursive: true })
+    writeFileSync(join(r, "src/a.js"), "")
+    writeFileSync(join(r, ".gitignore"), ".env\n")
+    const first = start({ cwd: r })
+    assert.match(first, /sdlc doctor/)
+    assert.match(first, /skill nowhere is mapped but not installed/)
+    assert.match(first, /globs that match no file: gone\/\*\*, auth\/\*\*/)
+    assert.doesNotMatch(first, /\.env|own|no-such-program/) // ignored file, repo skill; start runs nothing
+    assert.doesNotMatch(start({ cwd: r }), /sdlc doctor/) // once per plugin version
+    const state = join(home, ".sdlc", "state.json")
+    const st = JSON.parse(readFileSync(state, "utf8"))
+    for (const k of Object.keys(st.checked)) st.checked[k] = "0.0.1" // as after an update
+    writeFileSync(state, JSON.stringify(st))
+    assert.match(start({ cwd: r }), /sdlc doctor/)
+    const broken = repo({})
+    writeFileSync(join(broken, ".claude/sdlc.json"), "{")
+    const dropped = repo({})
+    rmSync(join(dropped, ".claude/sdlc.json")) // seen once, then sdlc removed: not "ok"
+    // Windows: the same folder spelled `c:` and `C:` is one repo
+    const other = process.platform === "win32" ? r[0].toLowerCase() + r.slice(1) : r
+    writeFileSync(state, JSON.stringify({ repos: { broken, demo: r, again: other, dropped } }))
+    const out = execFileSync("node", [SCRIPT, "doctor"], { cwd: BASE, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+    assert.equal(out.match(/skill nowhere/g).length, 1)
+    assert.match(out, new RegExp(`${basename(broken)}[^\\n]*sdlc\\.json unreadable`))
+    assert.match(out, /program not found: no-such-program-xyz/)
+    assert.doesNotMatch(out, /program not found: (git|FOO)/)
+    assert.match(out, new RegExp(`${basename(dropped)}[^\n]*no sdlc\.json`))
+    const clean = repo({ skills: [] })
+    assert.doesNotMatch(start({ cwd: clean }), /sdlc doctor/)
+  } finally {
+    process.env.SDLC_HOME = old
+  }
+})

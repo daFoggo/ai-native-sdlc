@@ -1117,6 +1117,51 @@ export function configProblems(root, c, home = homedir()) {
   return out
 }
 
+/** What goes stale without anyone editing sdlc.json: a mapped skill that is gone, a glob left behind by moved code.
+ *  Runs no command of the repo. `tests` is not checked: a repo may not have a test yet. */
+function driftProblems(root, c) {
+  const out = []
+  const have = skillDirs()
+  const gone = unique(skillMap(c).map((s) => bareSkill(s.skill))).filter((x) => !have.has(x) && ![".claude", ".agents"].some((d) => existsSync(join(root, d, "skills", x))))
+  for (const x of gone) out.push(`skills: skill ${x} is mapped but not installed`)
+  let files
+  try {
+    files = gitOut(root, "ls-files", "-z", "-co", "--exclude-standard").split("\0").filter(Boolean)
+  } catch {
+    return out // not a git repo: nothing to match globs against
+  }
+  const list = (x) => (Array.isArray(x) ? x : [])
+  const globs = unique([...skillMap(c), ...list(c.check), ...list(c.protect)].flatMap((x) => x?.glob ?? []).concat(c.riskyPaths ?? []))
+  const dead = globs.filter((g) => typeof g === "string" && !files.some((file) => matchesGlob(file, g)) && !gitIgnored(root, join(root, g)))
+  if (dead.length) out.push(`globs that match no file: ${dead.join(", ")}`)
+  return out
+}
+
+/** The first program of each configured command that the hooks' shell cannot find. Looked up, never run. */
+function missingPrograms(root, c) {
+  const cmds = [c.verify, c.verifyFast, ...(Array.isArray(c.check) ? c.check.map((k) => k?.run) : [])]
+  const names = cmds.map((x) => typeof x === "string" ? x.trim().replace(/^(\w+=\S*\s+)+/, "").split(/[\s;&|]/)[0] : "")
+  return unique(names).filter((x) => /^[\w./-]+$/.test(x) && !run(`command -v ${x}`, root, c, 10_000).ok).map((x) => `program not found: ${x}`)
+}
+
+/** `sdlc.mjs doctor`: every repo the plugin has seen, plus the one here. Reports only. */
+export function doctor(cwd = process.cwd()) {
+  const seen = loadState().repos
+  const all = [...Object.values(seen && typeof seen === "object" ? seen : {}), ...rootsFor(cwd)].map((r) => resolve(r))
+  const roots = [...new Map(all.map((r) => [repoKey(r), r])).values()].filter(existsSync)
+  if (!roots.length) return "No repo with an sdlc.json seen yet."
+  return roots.map((r) => {
+    if (!configDir(r)) return `${basename(r)} (${r}): no sdlc.json (not guarded any more)`
+    try {
+      const c = loadConfig(r)
+      const p = [...configProblems(r, c), ...driftProblems(r, c), ...missingPrograms(r, c)]
+      return p.length ? `${basename(r)} (${r}):\n${p.map((x) => `  - ${x}`).join("\n")}` : `${basename(r)}: ok`
+    } catch (e) {
+      return `${basename(r)} (${r}): sdlc.json unreadable: ${e.message}`
+    }
+  }).join("\n")
+}
+
 export function start(input, stateFile = stateFileFor(normalize(input).session)) {
   const base = projectDir(input)
   const roots = rootsFor(base)
@@ -1142,6 +1187,11 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   writeFileSync(stateFile, JSON.stringify(state))
   // The paths are said up front: agents fall back to the skill's defaults when the repo set its own.
   const problems = []
+  const drift = []
+  const version = pluginVersion()
+  const store = loadState()
+  const checked = store.checked && typeof store.checked === "object" ? store.checked : {}
+  const newly = {}
   let providers // shortcut: the first readable repo's providers name the stage skills; list them per repo if repos differ
   const where = roots.map((r) => {
     const name = posixRelative(base, r) || "."
@@ -1154,15 +1204,29 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
       return `${name} (sdlc.json unreadable: fix it)` // one bad repo must not drop the pointer for all
     }
     if (p.length) problems.push(`${name}: ${p.join("; ")}`)
+    if (version && checked[repoKey(r)] !== version) {
+      try {
+        const d = driftProblems(r, c)
+        if (d.length) drift.push(`${name}: ${d.join("; ")}`)
+        newly[repoKey(r)] = version // said once per plugin version
+      } catch {} // a check that failed is tried again next session; it never breaks start
+    }
     return `${name} (artifacts in ${c.artifacts ?? "docs/work"}/<date>-<slug>/, debt in ${c.debt ?? "docs/debt.md"})`
   })
-  const fix = problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : ""
+  // Read again just before writing: the glob scan takes long enough for another session to have saved.
+  if (Object.keys(newly).length) {
+    const now = loadState()
+    saveState({ ...now, checked: { ...(now.checked && typeof now.checked === "object" ? now.checked : {}), ...newly } })
+  }
+  const stale = drift.length ? ` sdlc doctor, first session on plugin ${version}: ${drift.join(" | ")}. Tell the user in one line; change nothing unless they ask.` : ""
+  const fix = (problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : "") + stale
   // Lane S is spelled out here so a copy or config edit does not load the whole skill.
   const uncurated = roots.filter((r) => { try { return !skillMap(loadConfig(r)).length && loadConfig(r).stacks !== false } catch { return false } })
   return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${libraryLine()}${fix}`
 }
 
 const unique = (a) => [...new Set(a)]
+const repoKey = (r) => process.platform === "win32" ? resolve(r).toLowerCase() : resolve(r) // `d:` and `D:` are one repo
 const pluginVersion = () => {
   try {
     return JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")).version
@@ -1402,6 +1466,7 @@ function main() {
     const loose = [...installedSkills()].filter((n) => !mapped.has(n)).sort()
     return console.log(`${loose.length} installed skills are in no stack map (libraries and principles are normal here):\n${loose.join(", ")}`)
   }
+  if (mode === "doctor") return console.log(doctor())
   if (mode === "trace") {
     console.log(traceReport({ all: arg === "--all", session: arg && arg !== "--all" ? arg : undefined }))
     return
