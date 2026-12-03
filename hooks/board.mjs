@@ -11,7 +11,7 @@ const DAY = 86_400_000
 const WINDOW = 14 * DAY
 const ALL = "" // the all-repos key: no folder has an empty name, so no repo can take it
 const ENOUGH_GATES = 10 // below this the share of skills read is noise (research 2026-12-03: 2 gates in 14 days)
-const LIMITS = { all: { sessions: 60, rounds: 50 }, repo: { sessions: 20, rounds: 20 } } // keeps the page under 100 KB with many repos
+const LIMITS = { all: { sessions: 25, rounds: 14 }, repo: { sessions: 10, rounds: 8 } } // keeps the page under 160 KB with many repos
 
 const count = (list, key) => list.reduce((m, x) => m.set(key(x), (m.get(key(x)) ?? 0) + 1), new Map())
 const of = (list, ev) => list.filter((e) => e.ev === ev)
@@ -20,9 +20,9 @@ const quantile = (ms, q) => {
   const s = [...ms].sort((a, b) => a - b)
   return Math.round(s[Math.min(s.length - 1, Math.ceil(q * s.length) - 1)] / 100) / 10 // seconds, one decimal
 }
-const mean = (xs) => {
+const mean = (xs, digits = 0) => {
   const known = xs.filter((x) => typeof x === "number")
-  return known.length ? Math.round(known.reduce((a, b) => a + b, 0) / known.length) : null
+  return known.length ? Math.round((known.reduce((a, b) => a + b, 0) / known.length) * 10 ** digits) / 10 ** digits : null
 }
 const times = (n) => (n === 1 ? "once" : `${n} times`)
 const minute = (t) => String(t).slice(0, 16) // ISO to the minute: enough for a session list, half the bytes
@@ -55,11 +55,12 @@ function roundsOf(list, reviewed, dispatched) {
   })
   for (const e of loose) if (!taken.has(e)) pairs.push([{ ...e, t: e.at ?? e.t, mode: "?" }, e]) // timed by its last message, not the Stop scan
   return pairs.map(([d, r]) => ({ t: minute(d.t), repo: d.repo ?? null, session: d.session, mode: d.mode ?? "?", model: modelName(r?.model ?? d.model),
-    lines: d.lines ?? null, cost: costOf(r), turns: costOf(r) === null ? null : r.turns ?? null, ms: r?.ms ?? null, must: r?.must ?? null, should: r?.should ?? null, minor: r?.minor ?? null }))
+    lines: d.lines ?? null, cost: costOf(r), usd: usdOf(r), turns: costOf(r) === null ? null : r.turns ?? null, ms: r?.ms ?? null, must: r?.must ?? null, should: r?.should ?? null, minor: r?.minor ?? null }))
     .sort((a, b) => Date.parse(b.t) - Date.parse(a.t))
 }
 /** Weighted cost of a `main`, `agent` or `reviewed` line; null for lines before 0.7.5, whose `tokens` was last-turn context. */
 const costOf = (e) => (typeof e?.cost === "number" ? e.cost : null)
+const usdOf = (e) => (typeof e?.usd === "number" ? e.usd : null) // dollars at list price, written from 0.7.7; older lines have none
 const COSTED = new Set(["main", "agent", "reviewed"])
 const sum = (xs) => xs.reduce((n, x) => n + (x ?? 0), 0)
 // A total of costs, or null when none is known (pre-0.7.5 lines only): unknown must not read as free.
@@ -71,17 +72,18 @@ function costsOf(evs) {
   for (const e of evs) {
     if (!COSTED.has(e.ev)) continue
     const type = e.ev === "main" ? "main" : e.ev === "reviewed" ? "sdlc:reviewer" : String(e.type ?? "?")
-    const r = rows.get(type) ?? { type, runs: new Set(), priced: new Set(), turns: 0, cost: 0 }
+    const r = rows.get(type) ?? { type, runs: new Set(), priced: new Set(), turns: 0, cost: 0, usd: null }
     const run = e.ev === "main" ? e.session : (e.id ?? `${e.session}|${e.t}`)
     r.runs.add(run)
     if (costOf(e) !== null) {
       r.priced.add(run)
       r.cost += e.cost
+      if (usdOf(e) !== null) r.usd = (r.usd ?? 0) + e.usd
       r.turns += Number(e.turns) || 0
     }
     rows.set(type, r)
   }
-  return [...rows.values()].map((r) => ({ type: r.type, runs: r.runs.size, turns: r.priced.size ? r.turns : null, cost: r.priced.size ? r.cost : null, mean: r.priced.size ? Math.round(r.cost / r.priced.size) : null }))
+  return [...rows.values()].map((r) => ({ type: r.type, runs: r.runs.size, turns: r.priced.size ? r.turns : null, cost: r.priced.size ? r.cost : null, usd: r.usd === null ? null : Math.round(r.usd * 100) / 100, mean: r.priced.size ? Math.round(r.cost / r.priced.size) : null }))
     .sort((a, b) => (b.type === "main") - (a.type === "main") || (b.cost ?? -1) - (a.cost ?? -1) || a.type.localeCompare(b.type))
 }
 
@@ -98,7 +100,7 @@ function sessionSummary(id, list, reviewed, dispatched) {
     cost: sum(list.filter((e) => COSTED.has(e.ev)).map(costOf)), turns: sum(list.filter((e) => COSTED.has(e.ev) && costOf(e) !== null).map((e) => e.turns)),
     gated: gated.length, loaded: loaded.length, deny: of(list, "deny").length,
     blocks: verifies.filter((e) => e.blocked === true).length, reviews: reviews.length,
-    // flags only when set, and no verify block when none ran: 60 sessions × 4 views is most of the page
+    // flags only when set, and no verify block when none ran: 40 sessions × 4 views is most of the page
     ...(verifies.at(-1)?.result === "fail" && { red: true }), ...(reviews.length >= 3 && { rounds3: true }),
     details: {
       // Only the actionable list, capped: counts above say the rest (page size with many sessions and skills).
@@ -168,11 +170,11 @@ function verdicts(v, { evs, rows }) {
   const plugins = { status: quiet.length ? "warn" : used.length ? "good" : "none",
     text: used.length ? `${used.length} plugin${used.length === 1 ? "" : "s"} loaded a skill (${used.map((p) => `${p.name} ${p.loads}`).join(", ")}).` : "No plugin loaded a skill in 14 days.",
     facts: quiet.length ? [`installed, never used: ${quiet.join(", ")}`] : [] }
-  return [{ q: "Are skills used?", ...skills }, { q: "Is review worth its cost?", ...review }, { q: "Is the plugin in the way?", ...way }, { q: "Are installed plugins used?", ...plugins }]
+  return [{ q: "Are skills used?", tab: "skills", ...skills }, { q: "Is review worth its cost?", tab: "review", ...review }, { q: "Is the plugin in the way?", tab: "review", ...way }, { q: "Are installed plugins used?", tab: "skills", ...plugins }]
 }
 
 /** The page's data for one slice of events (all repos, or one). */
-function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched, installed }) {
+function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched, installed, versions }) {
   const split = now - 7 * DAY
   const weeks = [evs.filter((e) => e.ms_t > split), evs.filter((e) => e.ms_t <= split)]
   const known = (i, value) => (i && !lastKnown ? null : value)
@@ -187,6 +189,7 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
       gatedPct: gated.size ? Math.round((100 * followed) / gated.size) : null,
       reviews: rounds.length,
       cost: costSum(w.filter((e) => COSTED.has(e.ev)).map(costOf)),
+      usd: costSum(w.filter((e) => COSTED.has(e.ev)).map(usdOf)),
       reviewCost: costSum(rounds.map((r) => r.cost)),
       refusals: of(w, "deny").length,
       blocks: of(w, "verify").filter((e) => e.blocked === true).length,
@@ -211,7 +214,7 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
   const groups = new Map()
   for (const r of rows) groups.set(`${r.mode}|${r.model}`, [...(groups.get(`${r.mode}|${r.model}`) ?? []), r])
   const summary = [...groups.values()].map((g) => ({ mode: g[0].mode, model: g[0].model, rounds: g.length,
-    cost: mean(g.map((r) => r.cost)), turns: mean(g.map((r) => r.turns)), lines: mean(g.map((r) => r.lines)), must: mean(g.map((r) => r.must)), should: mean(g.map((r) => r.should)), minor: mean(g.map((r) => r.minor)) }))
+    cost: mean(g.map((r) => r.cost)), usd: mean(g.map((r) => r.usd), 3), turns: mean(g.map((r) => r.turns)), lines: mean(g.map((r) => r.lines)), must: mean(g.map((r) => r.must)), should: mean(g.map((r) => r.should)), minor: mean(g.map((r) => r.minor)) }))
     .sort((a, b) => a.mode.localeCompare(b.mode) || a.model.localeCompare(b.model))
 
   const byKind = (ev, key) => {
@@ -224,48 +227,69 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
     check: weeks.map((w, i) => known(i, runStats(of(w, "check"), (l) => ({ pending: l.filter((e) => e.result === "pending").length })))),
     errors: byKind("error", "mode"),
   }
+  // Which plugin version each kind of issue happened on, so a later update can be judged: "now" counts it on the current version.
+  const vAt = (e) => ([...versions].reverse().find((x) => Date.parse(x.from) <= e.ms_t) ?? versions[0] ?? {}).v ?? null
+  const cur = versions.at(-1)?.v ?? null
+  const kind = (list) => ({ n: list.length, now: list.filter((e) => vAt(e) === cur).length, last: list.at(-1)?.t ?? null, lastV: list.length ? vAt(list.at(-1)) : null })
+  friction.release = { current: cur, from: versions.at(-1)?.from ?? null, versions, kinds: { errors: kind(of(evs, "error")), deny: kind(of(evs, "deny")), blocks: kind(of(evs, "verify").filter((e) => e.blocked === true)) } }
 
   const bySession = new Map()
   for (const e of evs) bySession.set(e.session, [...(bySession.get(e.session) ?? []), e])
   const cap = LIMITS[repo === ALL ? "all" : "repo"]
   const sessions = [...bySession].sort((a, b) => b[1].at(-1).ms_t - a[1].at(-1).ms_t).slice(0, cap.sessions).map(([id]) => id)
 
+  // 14 UTC-day buckets (oldest first, today last): the charts' time axis. A day with no priced cost is null, never free.
+  const ageOf = (ms) => Math.floor(now / DAY) - Math.floor(ms / DAY) // UTC days; 0 is today, still running
+  const days = (pick) => Array.from({ length: 14 }, (_, i) => pick(13 - i))
+  const at = (list, age, ms = (e) => e.ms_t) => list.filter((e) => ageOf(ms(e)) === age)
+  const daily = {
+    cost: days((a) => costSum(at(evs, a).filter((e) => COSTED.has(e.ev)).map(costOf))),
+    usd: days((a) => costSum(at(evs, a).filter((e) => COSTED.has(e.ev)).map(usdOf))),
+    reviews: days((a) => at(rows, a, (r) => Date.parse(r.t + "Z")).length),
+    refusals: days((a) => at(of(evs, "deny"), a).length),
+    sessions: days((a) => new Set(at(evs, a).map((e) => e.session)).size),
+  }
+
   const mine = repo === ALL ? missing : missing.filter((m) => m.where.some((w) => w === "user map" || w === `repo ${repo}`))
   const loadCount = Object.fromEntries(count(of(evs, "load"), (e) => bareSkill(e.skill)))
-  const v = { kpi, costs: costsOf(evs), skills, loads: loadCount, missing: mine, fresh, review: { summary, rounds: rows.slice(0, cap.rounds).map(({ session, ...r }) => r) }, friction, sessions }
+  const v = { kpi, costs: costsOf(evs), skills, loads: loadCount, missing: mine, fresh, review: { summary, rounds: rows.slice(0, cap.rounds).map(({ session, ...r }) => r) }, friction, sessions, daily }
   v.plugins = pluginUse(of(evs, "load"), installed)
   v.verdicts = verdicts(v, { evs, rows })
-  v.suggestions = suggest(v, { evs, rows, bySession })
+  const sug = suggest(v, { evs, rows, bySession })
+  v.suggestions = sug.text
+  v.suggestionTabs = sug.tabs
   return v
 }
 
 /** At most five lines, worst first, each carrying the numbers it rests on. Thresholds: spec req. 13. */
 function suggest(v, { evs, rows, bySession }) {
   const out = []
+  const tabs = [] // the board tab each line points at, chosen here, not guessed from the sentence
+  const put = (tab, text) => (out.push(text), tabs.push(tab))
   const errModes = Object.entries(v.friction.errors).map(([m, [w0, w1]]) => [m, w0 + (w1 ?? 0)])
   const errs = errModes.reduce((n, [, c]) => n + c, 0)
-  if (errs) out.push(`The hook failed ${times(errs)} (mode: ${errModes.map(([m, c]) => `${m} ×${c}`).join(", ")}). Checks did not run then: run the mode by hand.`)
-  for (const m of v.missing) out.push(`Map names ${m.skill}, which is not installed: install it or remove the entry.`)
-  for (const s of v.skills) if (s.gated >= 3 && s.loaded === 0) out.push(`${s.skill} was gated ${times(s.gated)} and never loaded: trim it from the map or narrow its glob.`)
+  if (errs) put("review", `The hook failed ${times(errs)} (mode: ${errModes.map(([m, c]) => `${m} ×${c}`).join(", ")}). Checks did not run then: run the mode by hand.`)
+  for (const m of v.missing) put("skills", `Map names ${m.skill}, which is not installed: install it or remove the entry.`)
+  for (const s of v.skills) if (s.gated >= 3 && s.loaded === 0) put("skills", `${s.skill} was gated ${times(s.gated)} and never loaded: trim it from the map or narrow its glob.`)
   const red = [...bySession.values()].filter((l) => of(l, "verify").at(-1)?.result === "fail").length
-  if (red >= 2) out.push(`${red} sessions ended with verify failing.`)
+  if (red >= 2) put("review", `${red} sessions ended with verify failing.`)
   const checks = of(evs, "check")
   const p90 = quantile(checks.map((e) => e.ms).filter((x) => typeof x === "number"), 0.9)
   const pending = checks.filter((e) => e.result === "pending").length
-  if ((checks.length >= 5 && p90 > 10) || pending >= 3) out.push(`After-edit check p90 is ${p90} s (${pending} pending): make it faster or move it to verify.`)
-  for (const [kind, [w0, w1]] of Object.entries(v.friction.deny)) if (w0 >= 5 && w0 > (w1 ?? 0)) out.push(`${kind} refused ${times(w0)} (last week ${w1 ?? "—"}): review that rule.`)
+  if ((checks.length >= 5 && p90 > 10) || pending >= 3) put("review", `After-edit check p90 is ${p90} s (${pending} pending): make it faster or move it to verify.`)
+  for (const [kind, [w0, w1]] of Object.entries(v.friction.deny)) if (w0 >= 5 && w0 > (w1 ?? 0)) put("review", `${kind} refused ${times(w0)} (last week ${w1 ?? "—"}): review that rule.`)
   const scoped = (model) => rows.filter((r) => r.mode === "scoped" && r.model === model)
   const [son, opu] = [scoped("sonnet"), scoped("opus")]
   const counted = (l) => l.filter((r) => r.must !== null && r.should !== null)
   if (counted(son).length >= 5 && counted(opu).length >= 5) {
     const rate = (l) => counted(l).reduce((n, r) => n + r.must + r.should, 0) / counted(l).length
     const favour = rate(son) >= rate(opu) ? "sonnet finds as much for fewer tokens: the 60-line limit could rise" : "opus finds more: keep the 60-line limit or lower it"
-    out.push(`Scoped rounds: sonnet ${son.length} (${rate(son).toFixed(1)} must+should, ${mean(son.map((r) => r.cost)) ?? "—"} eq per round), opus ${opu.length} (${rate(opu).toFixed(1)}, ${mean(opu.map((r) => r.cost)) ?? "—"}): ${favour}.`)
+    put("review", `Scoped rounds: sonnet ${son.length} (${rate(son).toFixed(1)} must+should, ${mean(son.map((r) => r.cost)) ?? "—"} eq per round), opus ${opu.length} (${rate(opu).toFixed(1)}, ${mean(opu.map((r) => r.cost)) ?? "—"}): ${favour}.`)
   }
-  if (v.fresh.length === 1) out.push(`New skill ${v.fresh[0]} is in no map.`)
-  else if (v.fresh.length) out.push(`${v.fresh.length} new skills are in no map: ${v.fresh.slice(0, 5).join(", ")}${v.fresh.length > 5 ? `, +${v.fresh.length - 5} more` : ""}.`)
-  if (!out.length && son.length + opu.length) out.push(`Scoped rounds so far: sonnet ${son.length}, opus ${opu.length}; 5 of each before moving the 60-line limit.`)
-  return out.slice(0, 5)
+  if (v.fresh.length === 1) put("skills", `New skill ${v.fresh[0]} is in no map.`)
+  else if (v.fresh.length) put("skills", `${v.fresh.length} new skills are in no map: ${v.fresh.slice(0, 5).join(", ")}${v.fresh.length > 5 ? `, +${v.fresh.length - 5} more` : ""}.`)
+  if (!out.length && son.length + opu.length) put("review", `Scoped rounds so far: sonnet ${son.length}, opus ${opu.length}; 5 of each before moving the 60-line limit.`)
+  return { text: out.slice(0, 5), tabs: tabs.slice(0, 5) }
 }
 
 /** events: trace lines; missing: [{skill, where[]}]; fresh: skill names. Returns everything the page shows. */
@@ -286,7 +310,7 @@ export function aggregate(events, { now = Date.now(), missing = [], fresh = [], 
   const evs = all.filter((e) => worked.has(e.session))
   const repos = [...count(evs.filter((e) => typeof e.repo === "string" && e.repo), (e) => e.repo).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([r]) => r)
   const dispatched = new Set(timed.filter((e) => e.ev === "review" && e.id).map((e) => e.id))
-  const ctx = { now, lastKnown, missing, fresh, reviewed, dispatched, installed }
+  const ctx = { now, lastKnown, missing, fresh, reviewed, dispatched, installed, versions }
   const byRepo = { [ALL]: view(evs, { ...ctx, repo: ALL }) }
   for (const r of repos) byRepo[r] = view(evs.filter((e) => e.repo === r), { ...ctx, repo: r })
   // A session is shown whole whichever repo filter lists it; each is stored once.
@@ -370,7 +394,12 @@ function mapHealth(now) {
         if (u && !u.some((x) => x.repo === repo && x.work === work(m))) u.push({ repo, work: work(m), onHand: true }) // only skills the user has
       }
     }
-  return { missing, fresh, maps, inventory: [...inventory].map(([skill, uses]) => ({ skill, uses })).sort((a, b) => a.skill.localeCompare(b.skill)) }
+  // Each (repo, work) pair is written once in `works`; a skill points at it by index (`uses`: required, `hand`: on hand).
+  const works = []
+  const ref = (u) => { const i = works.findIndex((w) => w.repo === u.repo && w.work === u.work); return i < 0 ? works.push({ repo: u.repo, work: u.work }) - 1 : i }
+  const list = [...inventory].map(([skill, uses]) => ({ skill, uses: uses.filter((u) => !u.onHand).map(ref), hand: uses.filter((u) => u.onHand).map(ref) }))
+    .sort((a, b) => a.skill.localeCompare(b.skill))
+  return { missing, fresh, maps, inventory: { works, list } }
 }
 
 /** Plugin names from Claude Code's installed_plugins.json ("name@marketplace" keys); none when the file is absent. */
@@ -406,7 +435,9 @@ export function board({ now = Date.now(), repo = null, withText = false } = {}) 
   const data = { ...aggregate(events, { now, bad, installed: installedPlugins(), ...health }), maps, inventory, cmd: `node "${fileURLToPath(new URL("./sdlc.mjs", import.meta.url))}" board` }
   data.pick = data.repos.includes(repo) ? repo : null // the repo the page opens on; null is all
   const json = JSON.stringify(data).replaceAll("<", "\\u003c") // no "</script>" can close the data block
+  const vendor = (f) => readFileSync(new URL(`./vendor/${f}`, import.meta.url), "utf8")
   const html = readFileSync(new URL("./board.html", import.meta.url), "utf8").replace("/*DATA*/null", () => json)
+    .replace("/*UPLOT_CSS*/", () => vendor("uPlot.min.css")).replace("/*UPLOT_JS*/", () => vendor("uPlot.iife.min.js"))
   const file = join(home, ".sdlc", "board.html")
   mkdirSync(join(home, ".sdlc"), { recursive: true })
   writeFileSync(file, html)

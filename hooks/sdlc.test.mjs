@@ -1390,7 +1390,9 @@ test("trace: a hook that throws records an error event", () => {
   const root = repo({})
   writeFileSync(join(root, ".claude", "sdlc.local.json"), "{ broken,")
   hook(home, "guard", edit(root, "a.ts"))
-  assert.deepEqual(events(home).filter((e) => e.ev === "error").map((e) => e.mode), ["guard"])
+  const errs = events(home).filter((e) => e.ev === "error")
+  assert.deepEqual(errs.map((e) => e.mode), ["guard"])
+  assert.match(errs[0].msg, /JSON|position|Expected/i) // the cause is kept, so an audit can name it
 })
 
 test("trace: every finished subagent is recorded once with its weighted cost; a reviewer also with its counts", () => {
@@ -1417,20 +1419,22 @@ test("trace: every finished subagent is recorded once with its weighted cost; a 
   scanTranscript({ transcript_path: tf, session_id: "s1", cwd: root })
   const got = events(home).filter((e) => e.ev === "reviewed" || e.ev === "agent").sort((a, b) => a.id.localeCompare(b.id))
   // per line: 2 + 625 × 1.25 + 35524 × 0.1 + 981 × 5 = 9240.65; the handback line: 2 + 787.5 + 5037 + 6015 = 11841.5
-  assert.deepEqual(got.map(({ t, session, ...rest }) => rest), [
+  assert.deepEqual(got.map(({ t, session, usd, ...rest }) => rest), [
     { ev: "reviewed", id: "toolu_1", model: "claude-sonnet-5-5", cost: 18481, turns: 2, ms: 90000, at: "2026-12-03T10:01:30.000Z", must: 1, should: 2, minor: 0, repo: basename(root) },
     { ev: "reviewed", id: "toolu_2", model: "claude-opus-5-5", cost: 9241, turns: 1, ms: 0, at: "2026-12-03T10:00:00.000Z", must: null, should: null, minor: null, repo: basename(root) },
     { ev: "agent", type: "scout", id: "toolu_4", model: "claude-sonnet-5-5", cost: 9241, turns: 1, ms: 0, at: "2026-12-03T10:00:00.000Z", repo: basename(root) },
     { ev: "reviewed", id: "toolu_5", model: "claude-opus-5-5", cost: 21082, turns: 2, ms: 120000, at: "2026-12-03T10:02:00.000Z", must: 0, should: 1, minor: 4, repo: basename(root) },
   ])
+  // dollars: one line on opus 5.5 = (2 + 35524 x 0.05 + 625 x 1.25 + 981 x 5) x $4 / 1M = 0.0299; sonnet 5.5 is half that
+  assert.deepEqual(got.map((e) => e.usd).slice(1, 3), [0.0299, 0.0149])
 })
 
 test("usageCost: price weights, a 1-hour cache write at 2, and one count per message id", () => {
   const u = { input_tokens: 2, cache_read_input_tokens: 1000, cache_creation_input_tokens: 100, cache_creation: { ephemeral_1h_input_tokens: 100, ephemeral_5m_input_tokens: 0 }, output_tokens: 10 }
   const line = (id, usage) => ({ type: "assistant", message: { id, usage } })
   // m1 is one reply written as two lines: 2 + 100 + 200 + 50; m2 has no split: 40 × 1.25
-  assert.deepEqual(usageCost([line("m1", u), line("m1", u), line("m2", { input_tokens: 0, cache_creation_input_tokens: 40, output_tokens: 0 }), { type: "user" }]), { cost: 402, turns: 2 })
-  assert.deepEqual(usageCost([]), { cost: 0, turns: 0 })
+  assert.deepEqual(usageCost([line("m1", u), line("m1", u), line("m2", { input_tokens: 0, cache_creation_input_tokens: 40, output_tokens: 0 }), { type: "user" }]), { cost: 402, turns: 2, usd: null }) // no model on the line: no price
+  assert.deepEqual(usageCost([]), { cost: 0, turns: 0, usd: null })
 })
 
 test("trace: each Stop records the main session's cost since the last Stop", () => {
@@ -1444,8 +1448,8 @@ test("trace: each Stop records the main session's cost since the last Stop", () 
   scanTranscript({ transcript_path: tf, session_id: "m1", cwd: root })
   scanTranscript({ transcript_path: tf, session_id: "m1", cwd: root }) // nothing new: no event
   assert.deepEqual(events(home).filter((e) => e.ev === "main").map(({ t, ...e }) => e), [
-    { ev: "main", cost: 40, turns: 2, session: "m1", repo: basename(root) },
-    { ev: "main", cost: 20, turns: 1, session: "m1", repo: basename(root) },
+    { ev: "main", cost: 40, usd: null, turns: 2, session: "m1", repo: basename(root) }, // no model on the line: no price
+    { ev: "main", cost: 20, usd: null, turns: 1, session: "m1", repo: basename(root) },
   ])
 })
 
@@ -1508,4 +1512,23 @@ test("doctor: missing skills, dead globs and unknown programs; ignored files and
   } finally {
     process.env.SDLC_HOME = old
   }
+})
+
+test("usageCost: dollars at list price per model, 0.05 cache read on opus 5.5, the haiku 5.5 long-prompt tier, null for an unknown model", () => {
+  const at = (model, id, u) => ({ type: "assistant", message: { id, model, usage: u } })
+  const u = { input_tokens: 1_000_000, cache_read_input_tokens: 1_000_000, cache_creation_input_tokens: 0, output_tokens: 1_000_000 }
+  // opus 5.5: $4 input + 1M x 0.05 x $4 read + 5 x $4 output = 4 + 0.2 + 20
+  assert.equal(usageCost([at("claude-opus-5-5", "a", u)]).usd, 24.2)
+  assert.equal(usageCost([at("claude-sonnet-4-6", "b", u)]).usd, 3 + 0.3 + 15) // 0.1 read share
+  // haiku 5.5: a prompt over 100k tokens is billed at $0.50 input, under at $0.10
+  const small = { input_tokens: 1000, output_tokens: 1000 }
+  assert.equal(usageCost([at("claude-haiku-5-5", "c", small)]).usd, 0.0006)
+  assert.equal(usageCost([at("claude-haiku-5-5", "d", { input_tokens: 200_000, output_tokens: 0 })]).usd, 0.1)
+  assert.equal(usageCost([at("claude-opus-5-5", "e", u), at("some-new-model", "f", u)]).usd, null) // one unknown turn: no total
+  // the real shape of a limit notice: model "<synthetic>", all-zero usage; it costs nothing and keeps the total
+  const zero = { input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 0, cache_read_input_tokens: 0 }
+  assert.equal(usageCost([at("claude-opus-5-5", "g", u), at("<synthetic>", "h", zero)]).usd, 24.2)
+  // the original Opus 4 id is priced at $15 input, not the $5 of 4.5 and later
+  assert.equal(usageCost([at("claude-opus-4-20250514", "i", { input_tokens: 1_000_000, output_tokens: 0 })]).usd, 15)
+  assert.equal(usageCost([at("claude-opus-4-8", "j", { input_tokens: 1_000_000, output_tokens: 0 })]).usd, 5)
 })

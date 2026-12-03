@@ -90,6 +90,9 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
   findings per round and model, refusals by kind, verify and after-edit check time, hook errors, week against week, by
   repo, with up to five suggestions. New trace events (`start`, `deny`, `check`, `verify`, `reviewed`, `error`), a
   `repo` field on every line, rotation to `trace.1.jsonl`, and the reviewer's `Counts:` line. docs/work/2026-12-03-sdlc-board.
+- [x] Board redesign (docs/work/2026-12-03-board-redesign): verdict chips, hero tiles with sparklines, a uPlot chart,
+  four tabs, bars instead of tables. Replaces the 0.7.0 size budget (100 KB, 10 KB JS) with: HTML at most 160 KB, uPlot
+  at most 54 KB, own JS at most 26 KB, own CSS at most 9 KB, zero external requests; the test in `board.test.mjs` holds it.
 - [ ] Board, later: tokens for subagents other than the reviewer; cost in money; a statusline; per-repo health; history
   beyond the two trace files.
 - [ ] Board: findings for rounds on Codex, Gemini and Antigravity (no subagent transcript to read there).

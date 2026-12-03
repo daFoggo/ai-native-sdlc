@@ -140,6 +140,11 @@ The board is one HTML file that answers four questions about the last 14 days, c
   checks and verify took.
 - Are installed plugins used? It shows the plugins whose skills no session loaded.
 
+The Overview tab leads with a verdict chip per question, three tiles with a 14-day trend, what to fix next, and a
+chart of the last 14 days (cost, review rounds, refusals, sessions); the other tabs hold the detail. Charts use
+[uPlot](https://github.com/leeoniya/uPlot) 1.6.32 (MIT), vendored in `hooks/vendor/` and inlined, so the page stays one
+file.
+
 It covers every repo on the machine, with a repo filter. It makes no network request and runs nothing in the
 background, so run it again for fresh numbers. It suggests changes but never changes a file.
 

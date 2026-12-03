@@ -631,13 +631,27 @@ const transcriptFiles = (file) => {
   return [file, ...subs]
 }
 
+/** List prices in USD per million input tokens by model id prefix, longest first: [prefix, input, cache-read share, input over 100k prompt tokens].
+ *  Output is 5x input for every model here, a cache write 1.25x (5 minutes) or 2x (1 hour). Source and date:
+ *  platform.claude.com/docs/en/about-claude/pricing, 2026-12-03. List API price, not an invoice: no batch, fast mode or US-only uplift. */
+const PRICES = [
+  ["claude-fable-5-2", 8, 0.025], ["claude-mythos-5-2", 8, 0.025], ["claude-fable-5-1", 10, 0.025], ["claude-mythos-5-1", 10, 0.025], ["claude-fable-5", 10, 0.1], ["claude-mythos-5", 10, 0.1],
+  ["claude-opus-5-5", 4, 0.05], ["claude-opus-5", 5, 0.1], ["claude-opus-4-1", 15, 0.1], ["claude-opus-4-2", 15, 0.1] /* the dated Opus 4 id claude-opus-4-20250514 */, ["claude-opus-4", 5, 0.1],
+  ["claude-sonnet-5-5", 2, 0.05], ["claude-sonnet-5", 2, 0.1], ["claude-sonnet-4", 3, 0.1],
+  ["claude-haiku-5-5", 0.1, 0.1, 0.5], ["claude-haiku-4", 1, 0.1],
+]
+// Claude Code writes "<synthetic>" lines (limit and auth notices) with all-zero usage: they cost nothing, and must not blank the total.
+const priceOf = (model) => (model === "<synthetic>" ? ["", 0, 0] : PRICES.find(([p]) => String(model ?? "").startsWith(p)))
+
 /** Price-weighted tokens ("input-equivalent") of transcript lines, at list prices relative to plain input: cache read
  *  0.1, cache write 1.25 (5-minute) or 2 (1-hour), output 5. A reply written as several lines with one message id
- *  counts once. { cost, turns } */
+ *  counts once. { cost, turns, usd }: usd is the same turns at list prices in dollars, or null when a turn ran on a model
+ *  not in PRICES (an unknown price must not read as free). */
 export function usageCost(lines) {
   const seen = new Set()
   let cost = 0
   let turns = 0
+  let usd = 0
   for (const o of lines) {
     const m = o?.message
     const u = m?.usage
@@ -650,8 +664,13 @@ export function usageCost(lines) {
       : n("cache_creation_input_tokens") * 1.25
     cost += n("input_tokens") + n("cache_read_input_tokens") * 0.1 + write + n("output_tokens") * 5
     turns++
+    const p = priceOf(m.model)
+    if (p && usd !== null) {
+      const prompt = n("input_tokens") + n("cache_read_input_tokens") + n("cache_creation_input_tokens")
+      usd += ((n("input_tokens") + n("cache_read_input_tokens") * p[2] + write + n("output_tokens") * 5) * (prompt > 100_000 && p[3] ? p[3] : p[1])) / 1e6
+    } else usd = null
   }
-  return { cost: Math.round(cost), turns }
+  return { cost: Math.round(cost), turns, usd: turns && usd !== null ? Math.round(usd * 1e4) / 1e4 : null }
 }
 /** The whole JSON lines of a transcript that carry usage; a broken line is skipped. Only these are parsed: the
  *  rest (tool results) can be megabytes. */
@@ -684,8 +703,8 @@ export function scanTranscript(input) {
       for (const r of skillReads(text)) trace({ ev: "load", via: "read", skill: r.skill, session: r.session ?? session, agent: r.agent, repo })
       if (f === file) {
         // The main session's cost since the last Stop; subagents are costed whole when they finish.
-        const { cost, turns } = usageCost(usageLines(text))
-        if (turns) trace({ ev: "main", cost, turns, session, repo })
+        const { cost, turns, usd } = usageCost(usageLines(text))
+        if (turns) trace({ ev: "main", cost, usd, turns, session, repo })
       }
       writeFileSync(mark, String(used))
     } catch {} // a transcript we cannot read costs only the trace
@@ -724,9 +743,9 @@ function subagentResults(file, session, repo) {
       const text = reply.flatMap((msg) => (Array.isArray(msg.content) ? msg.content : []))
         .map((b) => (b?.type === "text" ? b.text : b?.type === "tool_use" && b.name === "SubagentHandback" ? b.input?.message : null))
         .filter((s) => typeof s === "string").join("\n")
-      const { cost, turns } = usageCost(said)
+      const { cost, turns, usd } = usageCost(said)
       const ts = lines.map((o) => Date.parse(o?.timestamp)).filter(Number.isFinite)
-      const run = { id: meta.toolUseId, model: last.model, cost: turns ? cost : null, turns, ms: ts.length ? ts.at(-1) - ts[0] : null, at: ts.length ? new Date(ts.at(-1)).toISOString() : null }
+      const run = { id: meta.toolUseId, model: last.model, cost: turns ? cost : null, usd, turns, ms: ts.length ? ts.at(-1) - ts[0] : null, at: ts.length ? new Date(ts.at(-1)).toISOString() : null }
       if (meta.agentType !== "sdlc:reviewer") trace({ ev: "agent", type: String(meta.agentType ?? "?"), ...run, session, repo })
       else {
         const c = text.match(/Counts:\s*must=(\d+)\s+should=(\d+)\s+minor=(\d+)/)
@@ -1556,7 +1575,7 @@ if (real(process.argv[1] ?? "") === real(fileURLToPath(import.meta.url))) {
     // A broken hook (say, a typo in sdlc.json) must never wedge the session: answer the host's neutral reply,
     // and say so where the user sees it, since the check it should have made did not run.
     const [mode, named] = process.argv.slice(2)
-    trace({ ev: "error", mode })
+    trace({ ev: "error", mode, msg: String(e.message).slice(0, 200) })
     const msg = `sdlc hook error in ${mode}: ${e.message}. The check did not run; fix the cause (often sdlc.json).`
     process.stderr.write(`${msg}\n`)
     if (named === "antigravity") console.log(JSON.stringify(mode === "guard" ? { decision: "ask", reason: msg } : {}))

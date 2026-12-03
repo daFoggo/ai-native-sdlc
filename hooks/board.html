@@ -8,111 +8,170 @@
 <style>
 :root {
   color-scheme: light dark;
-  --bg: #fcfcfb; --ink: #0b0b0b; --soft: #52514e; --line: #e1e0d9; --wash: #f2f1ec;
-  --good: #006300; --warn: #7a4f00; --bad: #b02a2a;
-  font: 14px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+  --bg: #f7f8fa; --ink: #12161c; --soft: #4b535e; --line: #dfe3e8; --wash: #eef1f5; --lift: #fff; --shadow: 0 1px 3px rgb(0 0 0 / .1);
+  --good: #0b6b2f; --warn: #8a5200; --bad: #b3261e;
+  --c1: #2a78d6; --c2: #eb6834; --c3: #1baf7a; --c4: #eda100; --c5: #7b8794;
+  --r: 6px; --gap: 8px;
+  font: 15px/1.5 system-ui, "Segoe UI", sans-serif;
   font-variant-numeric: tabular-nums;
 }
 @media (prefers-color-scheme: dark) {
-  :root { --bg: #1a1a19; --ink: #ecebe6; --soft: #c3c2b7; --line: #383835; --wash: #232321; --good: #3fbf3f; --warn: #fab219; --bad: #ff8a80; }
+  :root { --bg: #14171c; --ink: #e8ebf0; --soft: #aab2bd; --line: #2c323a; --wash: #1c2128; --lift: #1c2128; --shadow: 0 1px 3px rgb(0 0 0 / .5);
+    --good: #4cc26e; --warn: #f0b429; --bad: #ff8a80; --c1: #3987e5; --c2: #d95926; --c3: #199e70; --c4: #c98500; --c5: #8b95a1; }
 }
 * { box-sizing: border-box; }
 body { margin: 0 auto; padding: 16px; max-width: 72rem; background: var(--bg); color: var(--ink); overflow-wrap: anywhere; }
 h1 { font-size: 1.15rem; margin: 0; }
 h2 { font-size: 1rem; margin: 0 0 .5rem; }
 h3 { font-size: .9rem; margin: 1rem 0 .25rem; color: var(--soft); font-weight: normal; }
-header { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: baseline; margin-bottom: 1rem; }
-header p { margin: 0; color: var(--soft); }
-section { border: 1px solid var(--line); border-radius: 6px; padding: 12px; margin: 0 0 12px; }
+header { display: flex; flex-wrap: wrap; gap: .25rem 1.5rem; align-items: center; margin-bottom: 4px; }
+.meta { margin: 0 0 16px; color: var(--soft); font-size: .85rem; }
+section { border-top: 1px solid var(--line); padding: 16px 0 4px; }
+section:first-child { border-top: 0; padding-top: 0; }
 label { display: flex; gap: .5rem; align-items: center; min-width: 0; max-width: 100%; }
 label > span { flex: none; }
-label select { max-width: 100%; min-width: 0; text-overflow: ellipsis; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; min-height: 32px; }
+select, .find { font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; min-height: 32px; max-width: 100%; min-width: 0; text-overflow: ellipsis; }
+.find { width: 100%; max-width: 24rem; min-height: 36px; margin: .25rem 0 .5rem; }
 :focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 ol, ul { margin: 0; padding-left: 1.5rem; }
 li + li { margin-top: .25rem; }
-.kpis { display: grid; grid-template-columns: repeat(auto-fill, minmax(9.5rem, 1fr)); gap: 8px; margin: 0; }
-.kpis div { border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
-.kpis dt { color: var(--soft); }
-.kpis dd { margin: 0; font-size: 1.25rem; }
-.kpis small { display: block; color: var(--soft); font-size: .8rem; }
+a { color: inherit; }
+small, .muted { color: var(--soft); }
+.n, td.n, th.n { text-align: right; font-family: ui-monospace, Consolas, monospace; }
+.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
 .scroll { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; }
 caption { text-align: left; color: var(--soft); padding-bottom: .25rem; }
-th, td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+th, td { padding: 4px 8px; border-top: 1px solid var(--line); text-align: left; white-space: nowrap; }
 th[scope=col] { color: var(--soft); font-weight: normal; }
-.n { text-align: right; }
-td.name, th.name { white-space: normal; overflow-wrap: anywhere; min-width: 10rem; }
-td.wide, th.wide { white-space: normal; min-width: 22rem; }
-.good { color: var(--good); } .warn { color: var(--warn); } .bad { color: var(--bad); }
-.muted { color: var(--soft); }
-details { border-bottom: 1px solid var(--line); }
-summary { cursor: pointer; padding: 10px 4px; min-height: 40px; overflow-wrap: anywhere; }
+td.name, th.name { white-space: normal; min-width: 10rem; }
+thead th { border-top: 0; }
+details + details { border-top: 1px solid var(--line); }
+summary { cursor: pointer; padding: 10px 4px; min-height: 40px; }
 @media (hover: hover) and (pointer: fine) { summary:hover { background: var(--wash); } }
 details > div { padding: 0 4px 12px 1.5rem; }
 details p { margin: .25rem 0; }
-footer { color: var(--soft); font-size: .85rem; }
-.tablist { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 12px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
+footer { color: var(--soft); font-size: .85rem; margin-top: 1rem; }
+.tablist { display: flex; gap: 4px; overflow-x: auto; margin: 0 0 16px; border-bottom: 1px solid var(--line); scrollbar-width: none; }
 .tablist button { flex: none; position: relative; font: inherit; color: var(--soft); background: none; border: 0; padding: 10px 14px; min-height: 44px; cursor: pointer; }
 .tablist button[aria-selected="true"] { color: var(--ink); }
 .tablist button[aria-selected="true"]::after { content: ""; position: absolute; inset: auto 0 -1px; border-block-end: 3px solid var(--ink); }
 @media (hover: hover) and (pointer: fine) { .tablist button:hover { background: var(--wash); } }
-.verdicts { display: grid; grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr)); gap: 8px; }
-.verdicts > div { border: 1px solid var(--line); border-left-width: 4px; border-radius: 6px; padding: 8px 10px; }
-.verdicts > .good { border-left-color: var(--good); } .verdicts > .warn { border-left-color: var(--warn); } .verdicts > .bad { border-left-color: var(--bad); }
-.verdicts h3 { margin: 0; } .verdicts p { margin: .25rem 0 0; } .verdicts .facts { color: var(--soft); font-size: .85rem; }
-.panel { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .panel[hidden] { display: none; }
-.find { width: 100%; max-width: 24rem; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--line); border-radius: 4px; padding: 6px 8px; min-height: 36px; margin: .25rem 0 .5rem; }
+/* the one emphasis: health chips and hero tiles */
+.health { display: flex; flex-wrap: wrap; gap: var(--gap); margin: 0 0 8px; padding: 0; list-style: none; }
+.health li { margin: 0; }
+.chip { display: inline-flex; gap: .4rem; align-items: baseline; padding: 6px 12px; min-height: 36px; border-radius: 999px; background: var(--lift); box-shadow: var(--shadow); text-decoration: none; }
+.chip b { font-weight: 600; }
+.lead { margin: 0 0 4px; font-size: 1.05rem; }
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(13rem, 1fr)); gap: calc(var(--gap) * 2) var(--gap); }
+.tile { display: grid; gap: 2px; padding: 12px; border-radius: var(--r); background: var(--lift); box-shadow: var(--shadow); text-decoration: none; text-box: trim-both cap alphabetic; }
+.tile strong { font: 600 1.75rem/1.2 ui-monospace, Consolas, monospace; }
+.tile svg { width: 100%; height: 28px; margin-top: 4px; }
+.tile .lbl { color: var(--soft); }
+svg path.bars { stroke-width: 5; stroke-linejoin: miter; }
+svg path { fill: none; stroke: var(--c1); stroke-width: 2; vector-effect: non-scaling-stroke; stroke-linejoin: round; }
+.meter { display: inline-flex; width: 6rem; height: 8px; vertical-align: middle; border-radius: 4px; background: var(--wash); overflow: hidden; gap: 2px; }
+.meter i { display: block; height: 100%; background: var(--c1); }
+.meter i.good { background: var(--good); } .meter i.warn { background: var(--warn); }
+.stack { display: flex; gap: 2px; height: 16px; border-radius: 4px; overflow: hidden; margin: 4px 0 8px; }
+.stack i { display: block; min-width: 2px; }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; list-style: none; padding: 0; margin: 0 0 8px; }
+.legend li { margin: 0; }
+.sw { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; }
+.seg { display: flex; flex-wrap: wrap; gap: 4px; margin: 0 0 8px; }
+.seg button { font: inherit; color: var(--soft); background: none; border: 1px solid var(--line); border-radius: 4px; padding: 4px 10px; min-height: 32px; cursor: pointer; }
+.seg button[aria-pressed="true"] { color: var(--ink); background: var(--wash); border-color: var(--ink); }
+#chart { min-height: 220px; }
+.kv { display: grid; grid-template-columns: repeat(auto-fit, minmax(14rem, 1fr)); gap: 0 24px; margin: 0; }
+.kv div { display: flex; justify-content: space-between; gap: 8px; padding: 4px 0; }
+.kv div + div { border-top: 1px solid var(--line); }
+.kv dt { color: var(--soft); flex: none; } .kv dd { margin: 0; text-align: right; }
+.gloss { margin-top: 16px; } .gloss .kv { grid-template-columns: 1fr; }
+.gloss .kv dd { text-align: left; }
+.srow { display: inline-flex; flex-wrap: wrap; gap: 2px 16px; align-items: center; width: calc(100% - 1.5rem); vertical-align: top; }
+.srow .grow { flex: 1 1 8rem; min-width: 0; }
+.tiles .note { grid-column: 1 / -1; margin: 0; }
+.rows { list-style: none; margin: 0; padding: 0; }
+.rows > li { display: flex; flex-wrap: wrap; gap: 4px 16px; align-items: center; padding: 6px 0; margin: 0; }
+.rows > li + li { border-top: 1px solid var(--line); }
+.rows .grow { flex: 1 1 12rem; min-width: 0; }
+.range { position: relative; display: inline-block; width: 8rem; height: 8px; border-radius: 4px; background: var(--wash); vertical-align: middle; }
+.range i { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--c1); opacity: .45; }
+.range b { position: absolute; top: -3px; width: 3px; height: 14px; background: var(--ink); }
+.tags { list-style: none; display: flex; flex-wrap: wrap; gap: 4px; margin: 0; padding: 0; }
+.tag { margin: 0; padding: 2px 10px; background: var(--wash); border-radius: 999px; }
+.tag small { color: var(--soft); }
+.s-good { box-shadow: inset 0 0 0 1px var(--good); } .s-good > span { color: var(--good); }
+.s-warn { box-shadow: inset 0 0 0 1px var(--warn); } .s-warn > span { color: var(--warn); }
+.s-bad { box-shadow: inset 0 0 0 1px var(--bad); } .s-bad > span { color: var(--bad); }
+.s-idle > span { color: var(--soft); }
+.rows .work { flex: 1 1 11rem; min-width: 0; font-weight: 600; }
+.meter i.bad { background: var(--bad); } .meter i.idle { background: var(--c5); }
+.found { display: inline-flex; gap: 10px; font-family: ui-monospace, Consolas, monospace; }
+.found .bad { color: var(--bad); } .found .warn { color: var(--warn); }
+.dot { margin-right: 4px; }
+.act { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin: 12px 0 4px; }
+.btn { font: inherit; color: inherit; background: var(--lift); border: 1px solid var(--ink); border-radius: var(--r); padding: 6px 14px; min-height: 36px; cursor: pointer; }
+textarea.prompt { width: 100%; min-height: 14rem; font: .85rem/1.4 ui-monospace, Consolas, monospace; color: inherit; background: var(--wash); border: 0; border-radius: 4px; padding: 8px; }
 .chips { list-style: none; margin: 0; padding: 0 0 8px; display: flex; flex-wrap: wrap; gap: 4px 6px; }
-.chips li { margin: 0; padding: 1px 8px; border: 1px solid var(--line); border-radius: 10px; }
+.chips li { margin: 0; padding: 1px 8px; background: var(--wash); border-radius: 10px; }
 .chips li[hidden], details[hidden] { display: none; }
 @media (prefers-reduced-motion: no-preference) { .tablist { scroll-behavior: smooth; } }
+/*UPLOT_CSS*/
+.u-legend { text-align: left; font-size: .85rem; color: var(--soft); }
 </style>
 </head>
 <body>
 <header>
   <h1>sdlc board</h1>
-  <p id="windows"></p>
   <label><span>repo</span> <select id="repo"></select></label>
-  <p id="versions"></p>
 </header>
+<p class="meta" id="windows"></p>
 <p id="empty" hidden></p>
 <main id="main" hidden>
   <div class="tablist" id="tabs" focusgroup="tablist nomemory" aria-label="Board sections">
     <button type="button" id="tab-overview" aria-selected="true" focusgroupstart>Overview</button>
     <button type="button" id="tab-skills" aria-selected="false">Skills</button>
-    <button type="button" id="tab-plugins" aria-selected="false">Plugins</button>
     <button type="button" id="tab-review" aria-selected="false">Review</button>
-    <button type="button" id="tab-friction" aria-selected="false">Friction</button>
     <button type="button" id="tab-sessions" aria-selected="false">Sessions</button>
   </div>
   <div class="panel" role="tabpanel" aria-labelledby="tab-overview" tabindex="0" data-tab="overview">
-    <section aria-labelledby="h-ver"><h2 id="h-ver">Verdict, last 14 days</h2><div class="verdicts" id="ver"></div></section>
+    <section aria-label="Verdict"><ul class="health" id="health"></ul><p class="lead" id="lead"></p></section>
+    <section aria-labelledby="h-tiles"><h2 id="h-tiles">This week against last week</h2><div class="tiles" id="tiles"></div></section>
     <section aria-labelledby="h-sug"><h2 id="h-sug">Fix next</h2><div id="sug"></div></section>
-    <section aria-labelledby="h-kpi"><h2 id="h-kpi">The numbers: this week against last week</h2><dl class="kpis" id="kpi"></dl></section>
-    <section aria-labelledby="h-cost"><h2 id="h-cost">Where the cost went (14 days)</h2><div id="cost"></div></section>
+    <section aria-labelledby="h-chart"><h2 id="h-chart">Last 14 days</h2>
+      <div class="seg" id="metric" role="group" aria-label="Metric"></div><div id="chart"></div><div id="daily"></div></section>
+    <section aria-labelledby="h-cost"><h2 id="h-cost">Where the cost went</h2><div id="cost"></div></section>
+    <section aria-labelledby="h-kpi"><h2 id="h-kpi">Also</h2><dl class="kv" id="kpi"></dl></section>
   </div>
   <div class="panel" role="tabpanel" aria-labelledby="tab-skills" hidden="until-found" data-tab="skills">
-    <section aria-labelledby="h-map"><h2 id="h-map">Which work has which skill?</h2>
-      <p class="muted">When an agent edits the kind of work on the left, it must first read the skill beside it. The last column says if it did.</p><div id="map"></div></section>
-    <section aria-labelledby="h-inv"><h2 id="h-inv">Which skills have no work?</h2><div id="inv"></div></section>
-    <section aria-labelledby="h-skills"><h2 id="h-skills">Were the skills read?</h2><div id="skills"></div></section>
-  </div>
-  <div class="panel" role="tabpanel" aria-labelledby="tab-plugins" hidden="until-found" data-tab="plugins">
-    <section aria-labelledby="h-plug"><h2 id="h-plug">Which plugins were used? (14 days)</h2><div id="plug"></div></section>
+    <section aria-labelledby="h-skills"><h2 id="h-skills">Did agents read the skills they were told to?</h2><div id="skills"></div></section>
+    <section aria-labelledby="h-map"><h2 id="h-map">Which work has which skill?</h2><div id="map"></div></section>
+    <section aria-labelledby="h-inv"><h2 id="h-inv">All skills</h2><div id="inv"></div></section>
+    <section aria-labelledby="h-plug"><h2 id="h-plug">Plugins (14 days)</h2><div id="plug"></div></section>
   </div>
   <div class="panel" role="tabpanel" aria-labelledby="tab-review" hidden="until-found" data-tab="review">
-    <section aria-labelledby="h-review"><h2 id="h-review">Review: model, tokens, findings (14 days)</h2><div id="review"></div></section>
-  </div>
-  <div class="panel" role="tabpanel" aria-labelledby="tab-friction" hidden="until-found" data-tab="friction">
+    <section aria-labelledby="h-review"><h2 id="h-review">Review rounds</h2><div id="review"></div></section>
     <section aria-labelledby="h-friction"><h2 id="h-friction">Friction: refusals, verify, after-edit check</h2><div id="friction"></div></section>
   </div>
   <div class="panel" role="tabpanel" aria-labelledby="tab-sessions" hidden="until-found" data-tab="sessions">
     <section aria-labelledby="h-sessions"><h2 id="h-sessions">Sessions, newest first</h2><div id="sessions"></div></section>
   </div>
 </main>
+<details class="gloss"><summary>What the numbers mean</summary><div><dl class="kv">
+  <div><dt>$</dt><dd>Dollars at the API list price for the model each turn ran on. Not an invoice: no batch, fast mode or US-only uplift; on a subscription plan it is the equivalent API value.</dd></div>
+  <div><dt>eq</dt><dd>Tokens weighted by price against plain input (cache read 0.1, cache write 1.25 or 2, output 5). It does not tell models apart, so $ is better when it exists.</dd></div>
+  <div><dt>API calls</dt><dd>Replies the agent got from the model (one per turn).</dd></div>
+  <div><dt>changed lines</dt><dd>Lines of code in the package a reviewer was given.</dd></div>
+  <div><dt>must / should / minor</dt><dd>Findings a review round reported, by how urgent each is.</dd></div>
+  <div><dt>median, p90</dt><dd>Typical run time, and the time that 9 in 10 runs beat.</dd></div>
+  <div><dt>told to read</dt><dd>Times a hook stopped an edit until the agent read a skill.</dd></div>
+  <div><dt>round</dt><dd>One reviewer run.</dd></div>
+</dl></div></details>
 <footer id="foot"></footer>
 <script type="application/json" id="data">/*DATA*/null</script>
+<script id="uplot">/*UPLOT_JS*/</script>
 <script>
 "use strict"
 const D = JSON.parse(document.getElementById("data").textContent)
@@ -125,18 +184,37 @@ const h = (tag, attrs, ...kids) => {
 }
 const dash = "—"
 const num = (x) => (x == null ? dash : typeof x === "number" ? x.toLocaleString("en-US") : String(x))
+const short = (x) => (x == null ? dash : Math.abs(x) >= 1e6 ? `${+(x / 1e6).toFixed(1)}M` : Math.abs(x) >= 1e4 ? `${Math.round(x / 1e3)}k` : num(x))
 const sec = (x) => (x == null ? dash : x >= 3600 ? `${(x / 3600).toFixed(1)} h` : x >= 120 ? `${Math.round(x / 60)} min` : `${x} s`)
 const pad = (n) => String(n).padStart(2, "0")
 const day = (t) => { const d = new Date(t); return `${pad(d.getDate())}-${pad(d.getMonth() + 1)}` }
 const when = (t) => { const d = new Date(t.length === 16 ? t + "Z" : t); return `${day(d)} ${pad(d.getHours())}:${pad(d.getMinutes())}` }
 const mins = (a, b) => { const m = Math.round((Date.parse(b + "Z") - Date.parse(a + "Z")) / 60000); return m < 60 ? `${m} min` : `${(m / 60).toFixed(1)} h` }
+const css = (n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim()
+const put = (id, ...kids) => $(id).replaceChildren(...kids.filter(Boolean)) // a null child would print "null"
+// Per kind of issue: how often, on which plugin version, and whether it has stopped since the latest update.
+const KIND = { errors: "hook errors", deny: "refusals", blocks: "verify blocked Stop" }
+function release(r) {
+  if (!r.current) return [] // no start line carried a version
+  const several = r.versions.length > 1
+  return Object.entries(r.kinds).filter(([, k]) => k.n).map(([name, k]) => `${KIND[name]}: ${k.n} in 14 days, ${k.now} on ${r.current}, last ${when(k.last)} on ${k.lastV}` +
+    (!several ? " (no plugin update in this window, so no way to tell if one fixed it)" : k.now ? ` (still happening on ${r.current})` : ` (none since the update to ${r.current})`))
+}
+const both = (pair) => pair.map(num).join(" / ")
+const usd = (x) => (x == null ? dash : x >= 100 ? "$" + Math.round(x).toLocaleString("en-US") : "$" + x.toFixed(2))
+const cost = (d, eq) => (d != null ? usd(d) : eq != null ? short(eq) + " eq" : dash) // dollars when the run has them, else weighted tokens with the unit spelled out
+const MODEL = { opus: 1, sonnet: 2, haiku: 3, fable: 4 } // a fixed colour per model, the dataviz slot order
+const modelDot = (m) => h("span", { class: "dot", style: `color:var(--c${MODEL[m] || 5})`, "aria-hidden": "true" }, "●")
+const found = (x) => h("span", { class: "found", title: "must / should / minor findings" },
+  [["bad", "✕", x.must], ["warn", "▲", x.should], ["", "○", x.minor]].map(([c, g, n]) => h("span", { class: c }, `${g} ${n == null ? dash : n}`)))
+const pct = (a, b) => (b > 0 ? Math.max(0, Math.min(100, (100 * a) / b)) : 0)
 // The change from last week, with its sign spelled out; colour only where the direction has a meaning.
-const change = (now, last, better, unit = "") => {
+const change = (now, last, better, unit = "", f = short) => {
   if (last == null || now == null) return h("small", null, `last week ${dash}`)
   const d = now - last
-  const word = d === 0 ? "same" : `${d > 0 ? "▲" : "▼"}${Math.abs(d).toLocaleString("en-US")}`
+  const word = d === 0 ? "same" : `${d > 0 ? "▲" : "▼"}${f(Math.abs(d))}`
   const cls = d === 0 || !better ? null : (d > 0) === (better === "up") ? "good" : "bad"
-  return h("small", null, `last week ${num(last)}${unit}, `, h("span", { class: cls }, word + (d ? unit : "")))
+  return h("small", null, `last week ${f(last)}${unit}, `, h("span", { class: cls }, word + (d ? unit : "")))
 }
 const table = (caption, cols, rows, empty) => {
   if (!rows.length) return h("p", { class: "muted" }, empty)
@@ -150,139 +228,251 @@ const table = (caption, cols, rows, empty) => {
 }
 const N = (label) => ({ label, cls: "n" })
 const NAME = (label) => ({ label, cls: "name" })
-const put = (id, ...kids) => $(id).replaceChildren(...kids.filter(Boolean)) // a null child would print "null"
-const both = (pair) => pair.map(num).join(" / ")
+// The first five, the rest behind "Show all": a long list never pushes the next section away.
+const first = (rows, n, build) => (rows.length <= n ? build(rows) : h("div", null, build(rows.slice(0, n)), h("details", null, h("summary", null, `Show all ${rows.length}`), build(rows.slice(n)))))
+const meter = (parts) => h("span", { class: "meter", role: "img", "aria-label": parts.map((p) => `${p.n} ${p.label}`).join(", ") }, parts.map((p) => h("i", { class: p.cls, style: `width:${p.w}%` })))
+// A 14-day line: gaps stay gaps (null is "no data", not zero). Numbers only go into the markup.
+const spark = (ys, label, bars) => {
+  const real = ys.filter((y) => y != null)
+  if (real.length < 2) return h("small", null, "no trend yet")
+  const max = Math.max(...real, 1)
+  let d = ""
+  // counts are bars (a line between 0 and 1 invents a slope); money is a line
+  if (bars) ys.forEach((y, i) => { if (y) d += `M${(i * 7.14 + 1.5).toFixed(1)} 27V${(27 - (y / max) * 24).toFixed(1)}` })
+  else ys.forEach((y, i) => { if (y != null) d += `${ys[i - 1] == null ? "M" : "L"}${((i / 13) * 100).toFixed(1)} ${(26 - (y / max) * 24).toFixed(1)}` })
+  const s = h("span")
+  s.innerHTML = `<svg viewBox="0 0 100 28" preserveAspectRatio="none" role="img" aria-label="${String(label).replace(/[^\w ,]/g, "")}"><path d="${d}"${bars ? ' class="bars"' : ""}/></svg>`
+  return s
+}
+
+let cur, plot, metric = "cost"
+const METRICS = { usd: "cost ($)", cost: "cost (eq)", reviews: "review rounds", refusals: "refusals", sessions: "sessions" }
+const HINT = { usd: "Dollars at API list price", cost: "Tokens weighted by price against plain input", reviews: "Reviewer runs", refusals: "Edits the hook refused", sessions: "Sessions that did work" }
+const fmt = (m) => (m === "usd" ? usd : short)
+let picked = false
+const T0 = () => Date.parse(D.generated)
+const xsOf = () => Array.from({ length: 14 }, (_, i) => ((Math.floor(T0() / 864e5) - 13 + i) * 864e5 + 432e5) / 1000) // UTC noon of each bucket day
+const utcDay = (t) => { const d = new Date(t * 1000); return `${pad(d.getUTCDate())}-${pad(d.getUTCMonth() + 1)}` }
+function draw() {
+  const el = $("chart")
+  if (plot) plot.destroy()
+  plot = null
+  el.replaceChildren()
+  const ys = cur.daily[metric]
+  if (!ys.some((y) => y != null)) return el.append(h("p", { class: "muted" }, "Not enough data for this metric in these 14 days."))
+  const ink = css("--soft"), line = css("--line"), c = css("--c1")
+  const ax = { stroke: ink, grid: { stroke: line, width: 1 }, ticks: { stroke: line, width: 1 } }
+  plot = new uPlot({ width: el.clientWidth || 600, height: 200, cursor: { drag: { x: false, y: false } },
+    scales: { x: { time: true }, y: { range: (u, lo, hi) => [0, hi || 1] } },
+    axes: [{ ...ax, splits: () => xsOf().filter((_, i) => i % 2 === 1), values: (u, v) => v.map(utcDay) }, { ...ax, size: 64, values: (u, v) => v.map(fmt(metric)) }],
+    series: [{}, { label: METRICS[metric], stroke: c, fill: c, paths: uPlot.paths.bars({ size: [0.6, 40] }), points: { show: false } }] }, [xsOf(), ys], el)
+  const rows = ys.map((y, i) => [utcDay(xsOf()[i]), y == null ? dash : metric === "usd" ? usd(y) : num(y)])
+  put("daily", h("details", null, h("summary", null, "Table of these days"), h("div", null, table(METRICS[metric], [NAME("day (UTC)"), N("value")], rows, ""))))
+}
+function pickMetric(m) {
+  metric = m
+  for (const b of $("metric").children) b.setAttribute("aria-pressed", String(b.dataset.m === m))
+  draw()
+}
+new ResizeObserver(() => { const w = $("chart").clientWidth; if (plot && w) plot.setSize({ width: w, height: 200 }) }).observe($("chart"))
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => cur && draw())
+
+// The board's own findings as one prompt an agent can act on: what it saw, where to look, how to work.
+function promptOf(v, key, issues) {
+  const f = v.friction
+  const lines = [
+    `Audit the sdlc process setup for ${key ? `the repo "${key}"` : "all repos on this machine"}, from the sdlc board (${$("windows").textContent}).`,
+    "Check each issue below against the real code, config and trace, and fix what is a real bug.", "",
+    "Issues the board found:",
+    ...v.suggestions.map((t, i) => `${i + 1}. ${t} [board tab: ${v.suggestionTabs[i]}]`),
+    ...issues.map((x) => `- ${x.q} ${x.status.toUpperCase()}: ${x.text}${x.facts && x.facts.length ? " (" + x.facts.join("; ") + ")" : ""}`), "",
+    "Evidence:",
+    `- plugin versions in this window: ${f.release.versions.map((x) => `${x.v} from ${when(x.from)}`).join(", ") || "unknown"}`,
+    ...release(f.release).map((t) => "- " + t),
+    `- refusals this week / last week: ${Object.entries(f.deny).map(([k, p]) => `${k} ${both(p)}`).join(", ") || "none"}`,
+    `- hook errors by mode: ${Object.entries(f.errors).map(([k, p]) => `${k} ${both(p)}`).join(", ") || "none"}`,
+    `- skills named in a map but not installed: ${v.missing.map((m) => m.skill).join(", ") || "none"}`,
+    `- installed since the last session, in no map: ${v.fresh.join(", ") || "none"}`,
+    `- plugins installed but never loaded: ${v.plugins.idle.join(", ") || "none"}`, "",
+    "How to work:",
+    "- Find the root cause, not the symptom. If an item is a decision for me and not a bug, say so and ask.",
+    "- Follow the repo's sdlc process: name the lane, write a failing test first for new logic or a bug fix, and never weaken a check, lint rule or test to get green.",
+    "- Run the repo's verify command and show its real output.",
+    "- Do not commit unless I ask.",
+    `- When done, run \`${D.cmd}\` again and tell me which issues went away and which remain.`]
+  return lines.join("\n")
+}
 
 function render(key) {
-  const v = D.byRepo[key] || D.byRepo[""]
-  const word = { good: "OK", warn: "Look at this", bad: "Problem", none: "Not enough data" }
-  $("ver").replaceChildren(...v.verdicts.map((x) => h("div", { class: x.status },
-    h("h3", null, x.q), h("p", null, h("strong", { class: x.status === "none" ? "muted" : x.status }, word[x.status] + ". "), x.text),
-    ...(x.facts || []).map((f) => h("p", { class: "facts" }, f)))))
-  $("sug").replaceChildren(v.suggestions.length
-    ? h("ol", null, v.suggestions.map((s) => h("li", null, s)))
-    : h("p", { class: "muted" }, "Nothing to fix: no threshold was crossed."))
+  const v = cur = D.byRepo[key] || D.byRepo[""]
+  const word = { good: "OK", warn: "Look", bad: "Problem", none: "No data" }
+  const glyph = { good: "●", warn: "▲", bad: "✕", none: "○" }
+  const rank = { bad: 0, warn: 1, none: 2, good: 3 }
+  const vs = [...v.verdicts].sort((a, b) => rank[a.status] - rank[b.status])
+  put("health", ...vs.map((x) => h("li", null, h("a", { class: "chip", href: "#" + x.tab, title: [x.text, ...(x.facts || [])].join(" ") },
+    h("span", { class: x.status === "none" ? "muted" : x.status, "aria-hidden": "true" }, glyph[x.status]), h("b", null, word[x.status]), h("span", null, x.q)))))
+  const worst = vs.find((x) => x.status === "bad" || x.status === "warn")
+  put("lead", worst ? worst.text : "Everything with enough data is OK.")
 
-  // Cost: every turn weighted by its price against plain input (cache read 0.1, cache write 1.25 or 2, output 5).
-  put("cost",
-    table("Per agent type: runs, turns and weighted cost", [NAME("agent"), N("runs"), N("turns"), N("cost (eq)"), N("per run")],
-      v.costs.map((c) => [c.type, num(c.runs), num(c.turns), num(c.cost), num(c.mean)]), "No cost recorded in these 14 days."),
-    h("p", { class: "muted" }, "eq: tokens weighted by price against plain input (cache read 0.1, cache write 1.25 or 2, output 5). Main is the session itself, recorded at each Stop. Only Claude Code writes the transcripts this comes from; rounds before 0.7.5 show " + dash + "."))
+  const k = v.kpi, dly = v.daily
+  const refuse = k.refusals
+  const tile = (href, label, [now, last], better, ys, unit = "", f = short, bars = false) => h("a", { class: "tile", href },
+    h("span", { class: "lbl" }, label), h("strong", { title: num(now) }, now == null ? dash : f(now) + unit), change(now, last, better, unit, f), spark(ys, label + ", 14 days", bars))
+  const money = k.usd[0] != null
+  put("tiles", money ? tile("#review", "cost, API list price", k.usd, "down", dly.usd, "", usd) : tile("#review", "cost (eq, weighted tokens)", k.cost, "down", dly.cost), tile("#review", "review rounds", k.reviews, null, dly.reviews, "", short, true), tile("#review", "refusals", refuse, "down", dly.refusals, "", short, true), money ? h("p", { class: "note muted" }, "$ counts runs recorded since dollars were added; earlier runs only have eq (see the cost split below).") : null)
+  const copyBtn = h("button", { type: "button", class: "btn" }, "Copy prompt to fix these")
+  const area = h("textarea", { class: "prompt", readonly: "", "aria-label": "Prompt to give an AI agent" })
+  const note = h("span", { role: "status", class: "muted" })
+  const issues = vs.filter((x) => x.status === "bad" || x.status === "warn")
+  area.value = promptOf(v, key, issues)
+  copyBtn.addEventListener("click", async () => {
+    let ok = false
+    try { await navigator.clipboard.writeText(area.value); ok = true } catch {} // file:// pages may not have the clipboard API
+    if (!ok) { area.closest("details").open = true; area.select(); try { ok = document.execCommand("copy") } catch {} }
+    note.textContent = ok ? "Copied. Paste it into your agent." : "Could not copy here: select the text below and copy it."
+  })
+  const fix = (from, to) => h("ol", { start: from + 1 }, v.suggestions.slice(from, to).map((s, i) => h("li", null, s, " ", h("a", { href: "#" + v.suggestionTabs[from + i] }, "open"))))
+  put("sug", v.suggestions.length ? h("div", null, fix(0, 3), v.suggestions.length > 3 ? h("details", null, h("summary", null, `Show ${v.suggestions.length - 3} more`), fix(3, 5)) : null)
+    : h("p", { class: "muted" }, "Nothing to fix: no threshold was crossed."),
+    v.suggestions.length || issues.length ? h("div", null, h("div", { class: "act" }, copyBtn, note), h("details", null, h("summary", null, "Preview the prompt"), h("div", null, area))) : null)
+  if (!picked) metric = dly.usd.some((y) => y != null) ? "usd" : "cost" // dollars first once any run has them
+  pickMetric(metric)
+
+  // Cost split: one bar, the four biggest agent types named, the rest together.
+  const val = v.costs.some((c) => c.usd != null) ? (c) => c.usd : (c) => c.cost
+  const priced = v.costs.filter((c) => val(c) > 0)
+  const total = priced.reduce((n, c) => n + val(c), 0)
+  const parts = priced.slice(0, 4).map((c, i) => ({ name: c.type, cost: val(c), color: `--c${i + 1}` }))
+  if (priced.length > 4) parts.push({ name: "other", cost: priced.slice(4).reduce((n, c) => n + val(c), 0), color: "--c5" })
+  put("cost", total
+    ? h("div", null, h("div", { class: "stack", role: "img", "aria-label": parts.map((p) => `${p.name} ${Math.round(pct(p.cost, total))}%`).join(", ") }, parts.map((p) => h("i", { style: `width:${pct(p.cost, total)}%;background:var(${p.color})` }))),
+      h("ul", { class: "legend" }, parts.map((p) => h("li", null, h("span", { class: "sw", style: `background:var(${p.color})` }), `${p.name} ${Math.round(pct(p.cost, total))}%`))))
+    : h("p", { class: "muted" }, "No cost recorded in these 14 days."),
+    h("details", null, h("summary", null, "Per agent type"), h("div", null,
+      table("Per agent type", [NAME("agent"), N("runs"), N("API calls"), N("cost ($)"), N("cost (eq)"), N("eq per run")], v.costs.map((c) => [c.type, num(c.runs), num(c.turns), usd(c.usd), num(c.cost), num(c.mean)]), ""),
+      h("p", { class: "muted" }, "eq: tokens weighted by price against plain input (cache read 0.1, cache write 1.25 or 2, output 5). Main is the session itself. Only Claude Code writes the transcripts this comes from."))))
+
+  const rows = [["sessions", k.sessions], ["skills read after a nudge", k.gatedPct, "up", "%"], ["reviewer cost (eq)", k.reviewCost], ["verify blocked Stop", k.blocks, "down"], ["hook errors", k.errors, "down"]]
+  put("kpi", ...rows.map(([label, [now, last], better, unit]) => h("div", null, h("dt", null, label), h("dd", { class: better === "down" && now > 0 && label === "hook errors" ? "bad" : null }, now == null ? dash : short(now) + (unit || ""), " ", change(now, last, better, unit)))))
+
+  // Skills: did the agent read what it was told to.
+  put("skills", first(v.skills, 5, (list) => h("ul", { class: "rows" }, list.map((s) => h("li", null,
+    h("span", { class: "grow" }, s.skill), meter([{ n: s.loaded, label: "read", w: pct(s.loaded, s.gated), cls: "good" }, { n: s.never, label: "never read", w: pct(s.never, s.gated), cls: "warn" }]),
+    h("span", { class: s.never && !s.loaded ? "warn" : null }, `${s.loaded} of ${s.gated} read`))))),
+    v.skills.length ? null : h("p", { class: "muted" }, "No skill was gated in these 14 days."),
+    v.missing.length ? h("p", null, h("span", { class: "bad" }, "✕ Named in a map but not installed: "), v.missing.map((m) => m.skill).join(", ")) : null,
+    v.fresh.length ? h("p", { class: "muted" }, "Installed since the last session, in no map: " + v.fresh.join(", ")) : null)
 
   // One row per kind of work; several skills for the same work share the row.
   const keys = key === "" ? Object.keys(D.maps || {}) : (D.maps && D.maps[key] ? [key] : [])
-  $("map").replaceChildren(...(keys.length ? keys.map((repo) => {
-    const stat = Object.fromEntries(((D.byRepo[repo] || {}).skills || []).map((s) => [s.skill, s]))
+  put("map", ...(keys.length ? keys.map((repo) => {
+    const mstat = Object.fromEntries(((D.byRepo[repo] || {}).skills || []).map((s) => [s.skill, s]))
     const work = new Map()
     for (const m of D.maps[repo]) {
       const name = m.label || m.globs.join(", ")
       const have = work.get(name) || []
       work.set(name, have.some((x) => x.skill === m.skill) ? have : [...have, m])
     }
-    const verdict = (m) => {
-      const s = stat[m.skill]
-      if (!m.installed) return h("span", { class: "bad" }, "not installed")
-      if (!s || !s.gated) return h("span", { class: "muted" }, "not needed yet")
-      return s.loaded ? h("span", { class: "good" }, `read it (${s.loaded} of ${s.gated})`) : h("span", { class: "warn" }, `skipped (${s.gated} times)`)
+    const state = (m) => {
+      const k = mstat[m.skill]
+      if (!m.installed) return ["bad", "✕", "not installed"]
+      if (!k || !k.gated) return ["idle", "○", "not needed yet"]
+      return k.loaded ? ["good", "●", `read ${k.loaded} of ${k.gated}`] : ["warn", "▲", `skipped ${k.gated}×`]
     }
-    const hand = (m) => (m.also || []).length ? m.also.join(", ") + (m.alsoMore ? ", +" + m.alsoMore + " more" : "") : h("span", { class: "muted" }, dash)
-    const rows = [...work].flatMap(([name, list]) => list.map((m, i) => [i ? "" : name, m.skill, verdict(m), i ? "" : hand(m)]))
-    return h("details", { open: keys.length === 1 || repo === keys[0] ? "" : null }, h("summary", null, repo + " (" + rows.length + " skill" + (rows.length === 1 ? "" : "s") + " tied to work)"),
-      table(repo, [NAME("When an agent edits"), NAME("it must first read"), NAME("so far"), { label: "also on hand (read when the task fits)", cls: "wide" }], rows, ""))
+    const tag = (m) => { const [c, g, t] = state(m); return h("li", { class: "tag s-" + c, title: `${m.skill}: ${t}` }, h("span", { "aria-hidden": "true" }, g), " ", m.skill, h("small", null, " " + t)) }
+    const hand = (m) => { const n = (m.also || []).length + (m.alsoMore || 0); return n ? h("li", { class: "tag muted", title: (m.also || []).join(", ") + (m.alsoMore ? `, +${m.alsoMore} more` : "") }, `+${n} on hand`) : null }
+    const all = [...work.values()].flat()
+    const n = { good: 0, warn: 0, bad: 0, idle: 0 }
+    for (const m of all) n[state(m)[0]]++
+    const total = all.length
+    return h("details", { open: keys.length === 1 || repo === keys[0] ? "" : null },
+      h("summary", null, h("span", { class: "srow" }, h("span", { class: "grow" }, repo), meter(["good", "warn", "bad", "idle"].map((c) => ({ n: n[c], label: { good: "read", warn: "skipped", bad: "not installed", idle: "not needed yet" }[c], w: pct(n[c], total), cls: c }))),
+        h("small", null, `${n.good} read, ${n.warn} skipped, ${n.idle} not needed yet${n.bad ? `, ${n.bad} not installed` : ""}`))),
+      h("ul", { class: "rows" }, [...work].map(([name, list]) => h("li", null, h("span", { class: "work" }, name), h("ul", { class: "tags" }, list.map(tag), hand(list[0]))))))
   }) : [h("p", { class: "muted" }, "No repo here maps skills to work yet.")]))
 
   // Every skill the user has, split by whether a repo ties it to some work.
-  const inv = D.inventory || []
-  const tied = inv.filter((x) => x.uses.length)
-  const free = inv.filter((x) => !x.uses.length)
+  const inv = D.inventory.list, works = D.inventory.works
+  const tied = inv.filter((x) => x.uses.length || x.hand.length)
+  const free = inv.filter((x) => !(x.uses.length || x.hand.length))
   const family = (n) => { const p = n.split("-")[0]; return free.filter((x) => x.skill.split("-")[0] === p).length >= 3 ? p + "-…" : "other" }
   const fam = new Map()
   for (const x of free) fam.set(family(x.skill), [...(fam.get(family(x.skill)) || []), x.skill])
   const seen = Object.entries(v.loads || {}).filter(([n]) => free.some((x) => x.skill === n)).reduce((c, [, n]) => c + n, 0)
   const find = h("input", { class: "find", type: "search", placeholder: "Find a skill by name", "aria-label": "Find a skill by name" })
   const lists = [...fam].sort((a, b) => (a[0] === "other") - (b[0] === "other") || b[1].length - a[1].length)
-    .map(([f, list]) => ({ el: h("details", null, h("summary", null, f + " (" + list.length + ")"), h("ul", { class: "chips" }, list.map((n) => h("li", { "data-n": n }, n)))) }))
+    .map(([f, list]) => h("details", null, h("summary", null, `${f} (${list.length})`), h("ul", { class: "chips" }, list.map((n) => h("li", { "data-n": n }, n)))))
   find.addEventListener("input", () => {
     const q = find.value.trim().toLowerCase()
-    for (const { el } of lists) {
+    for (const el of lists) {
       let any = false
       for (const li of el.querySelectorAll("li")) { const m = !q || li.dataset.n.includes(q); li.hidden = !m; any = any || m }
       el.hidden = !any
       el.open = !!q && any
     }
   })
-  $("inv").replaceChildren(
-    h("p", null, inv.length + " skills: " + tied.length + " are tied to work in a repo (an agent is told to read them, or they are on hand for that work), " + free.length + " are on demand."),
-    h("p", { class: "muted" }, "On demand means no repo ties the skill to a file type, so the agent has to choose to look. The session start line gives it the catalog path. In these 14 days agents read " + num(seen) + " on-demand skill" + (seen === 1 ? "" : "s") + "."),
-    h("h3", null, "Tied to work (" + tied.length + ")"),
-    table("Skill, then each repo and the work it is for", [NAME("skill"), NAME("repo: work")],
-      tied.map((x) => [x.skill, x.uses.map((u) => u.repo + ": " + u.work + (u.onHand ? " (on hand)" : "")).join("  ·  ")]), "None."),
-    h("h3", null, "On demand (" + free.length + "), by family"),
-    find, ...lists.map((l) => l.el))
-
-  const k = v.kpi
-  const tiles = [["sessions", k.sessions], ["gated then loaded", k.gatedPct, "up", "%"], ["cost (eq)", k.cost, "down"], ["review rounds", k.reviews],
-    ["reviewer cost (eq)", k.reviewCost], ["refusals", k.refusals, "down"], ["verify blocked Stop", k.blocks, "down"], ["hook errors", k.errors, "down"]]
-  $("kpi").replaceChildren(...tiles.map(([label, [now, last], better, unit]) => {
-    const bad = better === "down" && label === "hook errors" && now > 0
-    return h("div", null, h("dt", null, label), h("dd", { class: bad ? "bad" : null }, now == null ? dash : num(now) + (unit || "")), change(now, last, better, unit))
-  }))
-
-  $("skills").replaceChildren(
-    table("Per skill: times an agent was stopped until it read the skill, and whether it then did", [NAME("skill"), N("told to read"), N("then read it"), N("never read it")],
-      v.skills.map((s) => [s.skill, num(s.gated), num(s.loaded), h("span", { class: s.never && !s.loaded ? "warn" : null }, num(s.never))]), "No skill was gated in these 14 days."),
-    h("h3", null, "Named in a map but not installed"),
-    v.missing.length ? h("ul", null, v.missing.map((m) => h("li", null, h("span", { class: "bad" }, "! "), `${m.skill} (${m.where.join(", ")})`))) : h("p", { class: "muted" }, "None."),
-    h("h3", null, "Installed since the last session, in no map (add one only if it fits your code)"),
-    v.fresh.length ? h("p", null, v.fresh.join(", ")) : h("p", { class: "muted" }, "None."))
+  const use = (x) => [...x.uses.map((i) => `${works[i].repo}: ${works[i].work}`), ...x.hand.map((i) => `${works[i].repo}: ${works[i].work} (on hand)`)].join("  ·  ")
+  put("inv",
+    h("p", null, h("strong", null, `${tied.length} tied to work`), ` and ${free.length} on demand, of ${inv.length}. `, meter([{ n: tied.length, label: "tied to work", w: pct(tied.length, inv.length) }])),
+    h("p", { class: "muted" }, `On demand: no repo ties it to a file type, so the agent must choose to look. Agents read ${num(seen)} of them in these 14 days.`),
+    h("details", null, h("summary", null, `Tied to work (${tied.length})`), h("div", null, table("Skill, then each repo and the work it is for", [NAME("skill"), NAME("repo: work")], tied.map((x) => [x.skill, use(x)]), "None."))),
+    h("h3", null, `On demand (${free.length}), by family`), find, ...lists)
 
   const pl = v.plugins
   const mwg = pl.used.find((p) => p.name === "modern-web-guidance")
-  const instMwg = pl.idle.includes("modern-web-guidance")
-  $("plug").replaceChildren(
-    h("p", null, pl.used.length + " plugin" + (pl.used.length === 1 ? "" : "s") + " loaded a skill. A plugin counts as used when an agent loaded one of its skills (name shaped plugin:skill)."),
-    h("p", { class: mwg ? "good" : instMwg ? "warn" : "muted" }, mwg ? `Modern Web Guidance: yes, ${mwg.loads} load${mwg.loads === 1 ? "" : "s"}, last ${when(mwg.last)}.` : instMwg ? "Modern Web Guidance: installed, never loaded in these 14 days." : "Modern Web Guidance: not installed."),
-    table("Plugins that were used", [NAME("plugin"), N("loads"), NAME("skills loaded"), NAME("last used"), NAME("source")],
-      pl.used.map((p) => [p.name, num(p.loads), p.skills.join(", "), when(p.last), p.installed ? "plugin install" : h("span", { class: "muted" }, "not from a plugin install")]), "No plugin skill was loaded in these 14 days."),
-    h("h3", null, "Installed, never loaded (" + pl.idle.length + ")"),
-    pl.idle.length ? h("ul", null, pl.idle.map((p) => h("li", null, p, h("span", { class: "warn" }, " (consider removing it)")))) : h("p", { class: "muted" }, "None."),
-    h("h3", null, "Active through hooks (not traced) (" + pl.hooks.length + ")"),
-    pl.hooks.length ? h("p", null, pl.hooks.join(", "), h("span", { class: "muted" }, ": they work through hooks, so no skill load is expected")) : h("p", { class: "muted" }, "None."))
+  const maxLoads = Math.max(1, ...pl.used.map((p) => p.loads))
+  put("plug",
+    pl.used.length ? h("ul", { class: "rows" }, pl.used.map((p) => h("li", null, h("span", { class: "grow" }, p.name, " ", h("small", { title: p.skills.join(", ") }, `${p.skills.length} skill${p.skills.length === 1 ? "" : "s"}, last ${when(p.last)}`)),
+      meter([{ n: p.loads, label: "loads", w: pct(p.loads, maxLoads) }]), h("span", { class: "n" }, `${p.loads} load${p.loads === 1 ? "" : "s"}`))))
+      : h("p", { class: "muted" }, "No plugin skill was loaded in these 14 days."),
+    pl.idle.length ? h("div", null, h("h3", null, `Installed, never loaded (${pl.idle.length}): ${pl.idle.includes("modern-web-guidance") && !mwg ? "includes Modern Web Guidance" : "consider removing"}`), h("ul", { class: "chips" }, pl.idle.map((p) => h("li", null, p)))) : null,
+    pl.hooks.length ? h("div", null, h("h3", null, `Active through hooks, not traced (${pl.hooks.length})`), h("ul", { class: "chips" }, pl.hooks.map((p) => h("li", null, p)))) : null)
 
   const r = v.review
-  put("review", 
-    table("Mean per round, by round type and the model it ran on", [NAME("mode / model"), N("rounds"), N("cost (eq)"), N("turns"), N("lines"), N("must"), N("should"), N("minor")],
-      r.summary.map((s) => [`${s.mode} / ${s.model}`, num(s.rounds), num(s.cost), num(s.turns), num(s.lines), num(s.must), num(s.should), num(s.minor)]), "No review round in these 14 days."),
+  const unit = r.rounds.some((x) => x.usd != null) || r.summary.some((x) => x.usd != null) ? "usd" : "cost"
+  const maxR = Math.max(1, ...r.rounds.map((x) => x[unit] || 0), ...r.summary.map((x) => x[unit] || 0))
+  const bar = (x) => (x[unit] == null ? h("span", { class: "muted" }, cost(x.usd, x.cost)) : h("span", null, meter([{ n: x[unit], label: "cost", w: pct(x[unit], maxR) }]), " " + cost(x.usd, x.cost)))
+  put("review",
+    r.summary.length ? h("div", null, h("h3", null, "Mean per round, by round type and model"), h("ul", { class: "rows" }, r.summary.map((x) => h("li", null,
+      h("span", { class: "grow" }, modelDot(x.model), `${x.mode} / ${x.model}`, h("small", null, `  ${x.rounds} round${x.rounds === 1 ? "" : "s"}, ${num(x.lines)} changed lines, ${num(x.turns)} API calls`)), bar(x), found(x)))))
+      : h("p", { class: "muted" }, "No review round in these 14 days."),
     r.rounds.length ? h("h3", null, `Rounds (newest ${r.rounds.length})`) : null,
-    r.rounds.length ? table("One row per reviewer run", [NAME("time"), NAME("repo"), N("mode"), N("model"), N("lines"), N("cost (eq)"), N("turns"), N("time taken"), N("must / should / minor")],
-      r.rounds.map((x) => [when(x.t), x.repo || dash, x.mode, x.model, num(x.lines), num(x.cost), num(x.turns), x.ms == null ? dash : sec(Math.round(x.ms / 1000)),
-        [x.must, x.should, x.minor].map(num).join(" / ")]), "") : null,
-    h("p", { class: "muted" }, `Cost: every turn of the reviewer, weighted by price (eq), from its own transcript. ${dash} means the run is unfinished, ran on another host, or predates 0.7.5.`))
+    r.rounds.length ? first(r.rounds, 5, (list) => h("ul", { class: "rows" }, list.map((x) => h("li", null,
+      h("span", { class: "n" }, when(x.t)), h("span", { class: "grow" }, modelDot(x.model), `${x.mode} / ${x.model}`, h("small", null, `  ${x.repo || dash}, ${num(x.lines)} lines, ${x.ms == null ? dash : sec(Math.round(x.ms / 1000))}`)), bar(x), found(x))))) : null,
+    h("p", { class: "muted" }, `Cost is every turn of the reviewer: dollars at API list price when recorded, else weighted tokens (eq). ${dash} means unfinished, another host, or before 0.7.5.`))
 
   const f = v.friction
   const kinds = Object.entries(f.deny)
-  const stats = (s, extra) => (s ? [num(s.runs), num(s.fail), num(s[extra]), sec(s.p50), sec(s.p90)] : [dash, dash, dash, dash, dash])
-  put("friction", 
-    table("Refusals by kind: this week / last week", [NAME("kind"), N("count")], kinds.map(([kind, pair]) => [kind, both(pair)]), "No refusal in these 14 days."),
-    table("Verify at Stop", [NAME("week"), N("runs"), N("failed"), N("blocked Stop"), N("p50"), N("p90")],
-      [["this week", ...stats(f.verify[0], "blocked")], ["last week", ...stats(f.verify[1], "blocked")]], ""),
-    table("After-edit check", [NAME("week"), N("runs"), N("failed"), N("pending"), N("p50"), N("p90")],
-      [["this week", ...stats(f.check[0], "pending")], ["last week", ...stats(f.check[1], "pending")]], ""),
-    Object.keys(f.errors).length ? table("Hook errors by mode: this week / last week", [NAME("mode"), N("count")], Object.entries(f.errors).map(([m, pair]) => [h("span", { class: "bad" }, `! ${m}`), both(pair)]), "") : null)
+  const maxK = Math.max(1, ...kinds.flatMap(([, p]) => p.map((x) => x ?? 0)))
+  const maxP = Math.max(1, ...f.verify.concat(f.check).map((s) => (s && s.p90) || 0))
+  const run = (name, s, extra) => h("li", null, h("span", { class: "grow" }, name),
+    s ? h("span", { class: "range", role: "img", "aria-label": `median ${sec(s.p50)}, p90 ${sec(s.p90)}` }, h("i", { style: `width:${pct(s.p90 || 0, maxP)}%` }), h("b", { style: `left:${pct(s.p50 || 0, maxP)}%` })) : null,
+    h("span", null, s ? `median ${sec(s.p50)}, p90 ${sec(s.p90)}; ${s.runs} runs, ${s.fail} failed, ${s[extra]} ${extra === "blocked" ? "blocked Stop" : "pending"}` : "no data"))
+  put("friction",
+    kinds.length ? h("ul", { class: "rows" }, kinds.map(([kind, p]) => h("li", null, h("span", { class: "grow" }, kind), meter([{ n: p[0], label: "this week", w: pct(p[0] ?? 0, maxK) }]), h("span", { class: "n" }, `${both(p)} (this / last week)`))))
+      : h("p", { class: "muted" }, "No refusal in these 14 days."),
+    release(f.release).length ? h("div", null, h("h3", null, "By plugin version"), h("p", { class: "muted" }, "Each event counts for the version that started last before it; a session that spans an update may be misattributed."), h("ul", { class: "rows" }, release(f.release).map((t) => h("li", null, t)))) : null,
+    h("h3", null, "Verify at Stop (seconds): bar is the p90, tick is the median"),
+    h("ul", { class: "rows" }, run("this week", f.verify[0], "blocked"), run("last week", f.verify[1], "blocked")),
+    h("h3", null, "After-edit check (seconds): bar is the p90, tick is the median"),
+    h("ul", { class: "rows" }, run("this week", f.check[0], "pending"), run("last week", f.check[1], "pending")),
+    Object.keys(f.errors).length ? h("ul", { class: "rows" }, Object.entries(f.errors).map(([m, p]) => h("li", null, h("span", { class: "bad" }, `✕ hook error in ${m}`), h("span", { class: "n" }, both(p))))) : null)
 
-  $("sessions").replaceChildren(...(v.sessions.length ? v.sessions.map((id) => {
+  const maxC = Math.max(1, ...v.sessions.map((id) => D.sessions[id].cost || 0))
+  put("sessions", ...(v.sessions.length ? v.sessions.map((id) => {
     const s = D.sessions[id]
     const d = s.details
-    const flags = [s.red ? h("span", { class: "bad" }, " ! verify red") : null, s.rounds3 ? h("span", { class: "warn" }, " ! 3 rounds") : null]
     return h("details", null,
-      h("summary", null, [when(s.start), s.repo || dash, mins(s.start, s.end), s.cost ? `${num(s.cost)} eq, ${num(s.turns)} turns` : "cost " + dash, `gated ${s.gated}, loaded ${s.loaded}`, `refused ${s.deny}`, `blocked ${s.blocks}`, `reviews ${s.reviews}`].join(" · "), flags),
+      h("summary", null, h("span", { class: "srow" }, h("span", { class: "n" }, when(s.start)), h("span", { class: "grow" }, s.repo || dash), h("span", { class: "n" }, mins(s.start, s.end)),
+        s.cost ? h("span", null, meter([{ n: s.cost, label: "cost", w: pct(s.cost, maxC) }]), ` ${short(s.cost)} eq`) : h("span", { class: "muted" }, "cost " + dash),
+        s.red ? h("span", { class: "bad" }, "✕ verify red") : null, s.rounds3 ? h("span", { class: "warn" }, "▲ 3 rounds") : null)),
       h("div", null,
-        h("p", { class: "muted" }, `session ${s.id}`),
+        h("p", { class: "muted" }, `session ${s.id}; ${num(s.turns)} API calls; told to read ${s.gated}, read ${s.loaded}; refused ${s.deny}; blocked ${s.blocks}; reviews ${s.reviews}`),
         h("p", null, "never loaded: ", d.never.length ? d.never.join(", ") + (d.neverCount > d.never.length ? `, +${d.neverCount - d.never.length} more` : "") : "none"),
         h("p", null, "refused: ", Object.entries(d.deny).map(([kind, n]) => `${kind} ${n}`).join(", ") || "none"),
         h("p", null, d.verify ? `verify: ${d.verify.runs} run${d.verify.runs === 1 ? "" : "s"}, ${d.verify.fail} failed, ${d.verify.blocked} blocked Stop, p90 ${sec(d.verify.p90)}` : "verify: not run"),
-        d.reviews.length ? table("Reviews in this session", [NAME("mode"), N("model"), N("lines"), N("cost (eq)"), N("must / should / minor")],
-          d.reviews.map((x) => [x.mode, x.model, num(x.lines), num(x.cost), [x.must, x.should, x.minor].map(num).join(" / ")]), "") : null))
+        d.reviews.length ? table("Reviews in this session", [NAME("mode"), N("model"), N("changed lines"), N("cost"), N("must / should / minor")],
+          d.reviews.map((x) => [x.mode, x.model, num(x.lines), cost(x.usd, x.cost), [x.must, x.should, x.minor].map(num).join(" / ")]), "") : null))
   }) : [h("p", { class: "muted" }, "No session in these 14 days.")]))
 }
 
@@ -291,12 +481,14 @@ const range = (from, to) => `${day(now - from * 864e5)} to ${day(now - to * 864e
 const last = !D.lastKnown ? `last week: no data (${D.since ? `0.7.0 data starts ${day(D.since)}` : "no session has started on 0.7.0 yet"})`
   : D.partial ? `last week ${range(14, 7)}: partial (0.7.0 data starts ${day(D.since)})` : `last week ${range(14, 7)}`
 $("windows").textContent = `this week ${range(7, 0)}, ${last}`
-$("versions").textContent = D.versions.length ? `plugin ${D.versions.map((x, i) => (i ? `${x.v} from ${day(x.from)}` : x.v)).join(", ")}${D.versions.length > 1 ? " (the weeks span a release)" : ""}` : ""
 $("repo").replaceChildren(h("option", { value: "" }, "all repos"), ...D.repos.map((r) => h("option", { value: r }, r)))
 $("repo").addEventListener("change", (e) => render(e.target.value))
-$("foot").textContent = `Generated ${when(D.generated)}. Data from ${D.starts ? when(D.starts) : dash}.${D.bad ? ` ${D.bad} unreadable trace lines skipped.` : ""} Rerun: ${D.cmd}`
+$("metric").replaceChildren(...Object.entries(METRICS).map(([m, label]) => h("button", { type: "button", "data-m": m, title: HINT[m], "aria-pressed": String(m === metric) }, label)))
+$("metric").addEventListener("click", (e) => { if (e.target.dataset.m) { picked = true; pickMetric(e.target.dataset.m) } })
+$("foot").textContent = `Generated ${when(D.generated)}. Data from ${D.starts ? when(D.starts) : dash}.${D.bad ? ` ${D.bad} unreadable trace lines skipped.` : ""} ${D.versions.length ? `Plugin ${D.versions.map((x, i) => (i ? `${x.v} from ${day(x.from)}` : x.v)).join(", ")}${D.versions.length > 1 ? " (the weeks span a release)" : ""}.` : ""} Rerun: ${D.cmd}`
 const tabs = [...document.querySelectorAll("#tabs button")]
 const panels = [...document.querySelectorAll(".panel")]
+const OLD = { plugins: "skills", friction: "review" } // hashes from before the tabs were merged
 function select(id, focus) {
   const name = id.replace("tab-", "")
   for (const t of tabs) {
@@ -315,6 +507,7 @@ function select(id, focus) {
   if (focus) t.focus()
   try { history.replaceState(null, "", "#" + name) } catch {}
 }
+const fromHash = () => { const w = location.hash.slice(1); return "tab-" + (OLD[w] || w) }
 tabs.forEach((t, i) => {
   t.addEventListener("click", () => select(t.id, false))
   t.addEventListener("keydown", (e) => {
@@ -325,8 +518,8 @@ tabs.forEach((t, i) => {
   })
 })
 for (const p of panels) p.addEventListener("beforematch", () => select("tab-" + p.dataset.tab, false)) // find-in-page opened it
-const wanted = "tab-" + location.hash.slice(1)
-select(tabs.some((t) => t.id === wanted) ? wanted : "tab-overview", false)
+addEventListener("hashchange", () => { if (tabs.some((t) => t.id === fromHash())) select(fromHash(), false) }) // a link in a tile or chip
+select(tabs.some((t) => t.id === fromHash()) ? fromHash() : "tab-overview", false)
 if (D.pick) $("repo").value = D.pick
 if (D.starts) { $("main").hidden = false; render(D.pick || "") } else { $("empty").textContent = "No trace yet. Work in a repo with the plugin, then run this again."; $("empty").hidden = false }
 </script>

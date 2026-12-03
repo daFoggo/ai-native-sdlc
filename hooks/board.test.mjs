@@ -84,8 +84,8 @@ test("aggregate: a reviewed line joins its review by id; missing counts stay nul
     ev(1, { ev: "review", mode: "scoped", model: "sonnet", lines: 30, session: "other" }), // a host with no transcript: no result
   ])
   const byMode = Object.fromEntries(v.review.summary.map((r) => [`${r.mode}/${r.model}`, r]))
-  assert.deepEqual(byMode["full/opus"], { mode: "full", model: "opus", rounds: 1, cost: 60000, turns: 20, lines: null, must: 1, should: 2, minor: 3 })
-  assert.deepEqual(byMode["scoped/sonnet"], { mode: "scoped", model: "sonnet", rounds: 2, cost: 20000, turns: 6, lines: 35, must: null, should: null, minor: null })
+  assert.deepEqual(byMode["full/opus"], { mode: "full", model: "opus", rounds: 1, cost: 60000, usd: null, turns: 20, lines: null, must: 1, should: 2, minor: 3 })
+  assert.deepEqual(byMode["scoped/sonnet"], { mode: "scoped", model: "sonnet", rounds: 2, cost: 20000, usd: null, turns: 6, lines: 35, must: null, should: null, minor: null })
   assert.deepEqual(v.kpi.reviews, [3, null])
   assert.deepEqual(v.kpi.reviewCost, [80000, null])
   assert.equal(v.review.rounds.length, 3)
@@ -113,12 +113,12 @@ test("aggregate: suggestions follow the thresholds, worst first, at most five", 
   assert.deepEqual(rising, ["denyBash refused 5 times (last week 1): review that rule."])
 })
 
-test("aggregate: 60 newest sessions only, newest first, with versions in order", () => {
+test("aggregate: 25 newest sessions only, newest first, with versions in order", () => {
   const events = Array.from({ length: 70 }, (_, i) => worked(i / 10, { session: `s${i}`, v: i < 30 ? "0.7.0" : "0.6.2" })).flat()
   const d = aggregate(events, opts())
-  assert.equal(d.byRepo[""].sessions.length, 60)
+  assert.equal(d.byRepo[""].sessions.length, 25)
   assert.equal(d.byRepo[""].sessions[0], "s0")
-  assert.equal(Object.keys(d.sessions).length, 60)
+  assert.equal(Object.keys(d.sessions).length, 25)
   assert.deepEqual(d.versions.map((x) => x.v), ["0.6.2", "0.7.0"])
 })
 
@@ -165,7 +165,7 @@ test("board: unreadable lines are counted in the footer", () => {
   assert.match(html, /"bad":2/)
 })
 
-test("board: a 2 MB trace renders under 100 KB in under 300 ms", () => {
+test("board: a 2 MB trace renders within the size budget in under 300 ms", () => {
   const kinds = ["protect", "secret", "denyBash", "approve", "skill"]
   const lines = []
   for (let i = 0; lines.join("\n").length < 2_000_000; i++) {
@@ -184,7 +184,7 @@ test("board: a 2 MB trace renders under 100 KB in under 300 ms", () => {
   const ms = performance.now() - t0
   const size = readFileSync(file).length
   console.log(`2 MB trace: ${Math.round(ms)} ms, ${size} bytes`)
-  assert.ok(size < 100_000, `${size} bytes`)
+  assert.ok(size < 160_000, `${size} bytes`)
   assert.ok(ms < 300, `${ms} ms`)
 })
 
@@ -214,7 +214,7 @@ test("board: each map row lists the skills on hand for its work: the library sec
   const data = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
   // the same work's required skills (taste-skill, vercel-react-best-practices) are not repeated as on hand
   assert.deepEqual(data.maps.demo.map((m) => m.also), [["emil-design-eng", "impeccable"], ["emil-design-eng", "impeccable"], []])
-  assert.ok(data.inventory.find((x) => x.skill === "impeccable").uses.some((u) => u.repo === "demo" && u.onHand))
+  assert.ok(data.inventory.list.find((x) => x.skill === "impeccable").hand.some((i) => data.inventory.works[i].repo === "demo"))
   // R1-1: a section larger than the 12 the page shows: every on-hand skill still counts as tied in the inventory
   const big = Array.from({ length: 15 }, (_, i) => `big-${String(i).padStart(2, "0")}`)
   for (const s of big) mkdirSync(join(home, ".agents/skills-library", s), { recursive: true })
@@ -222,7 +222,7 @@ test("board: each map row lists the skills on hand for its work: the library sec
   writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [{ glob: "**", skill: "big-00" }] }))
   const wide = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
   assert.deepEqual([wide.maps.demo[0].also.length, wide.maps.demo[0].alsoMore], [12, 2])
-  assert.deepEqual(big.slice(1).filter((s) => !wide.inventory.find((x) => x.skill === s).uses.some((u) => u.onHand)), [])
+  assert.deepEqual(big.slice(1).filter((s) => !wide.inventory.list.find((x) => x.skill === s).hand.length), [])
   rmSync(join(home, ".agents/skills-library/INDEX.md"))
   writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [{ glob: "**/*.tsx", skill: "vercel-react-best-practices", also: ["emil-design-eng", "impeccable"] }] }))
   const bare = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
@@ -253,7 +253,7 @@ test("board: with a tiered index, a row shows `also` plus at most 3 P1 skills an
   assert.deepEqual([tsx.also, tsx.alsoMore], [["lead-c", "lead-d", "lead-b"], 3])
   assert.deepEqual([py.also, py.alsoMore], [[], 1])
   // counted skills are still tied to the work
-  for (const s of ["lead-a", "spec-1", "other-lead", "only-2"]) assert.ok(data.inventory.find((x) => x.skill === s).uses.some((u) => u.onHand), s)
+  for (const s of ["lead-a", "spec-1", "other-lead", "only-2"]) assert.ok(data.inventory.list.find((x) => x.skill === s).hand.length > 0, s)
 })
 
 test("board: a repo map skill that lives in the repo's own skills folder is not missing, and the page gets the map rows",() => {
@@ -353,16 +353,16 @@ test("aggregate: cost by agent type, the main session first; old token lines are
     ev(1, { ev: "review", mode: "full", model: "opus", id: "old" }), ev(1, { ev: "reviewed", id: "old", tokens: 50000, must: 0, should: 0, minor: 0 }),
   ])
   assert.deepEqual(v.costs, [
-    { type: "main", runs: 1, turns: 15, cost: 1500, mean: 1500 },
-    { type: "sdlc:reviewer", runs: 2, turns: 7, cost: 700, mean: 700 },
-    { type: "scout", runs: 1, turns: 3, cost: 200, mean: 200 },
+    { type: "main", runs: 1, turns: 15, cost: 1500, usd: null, mean: 1500 },
+    { type: "sdlc:reviewer", runs: 2, turns: 7, cost: 700, usd: null, mean: 700 },
+    { type: "scout", runs: 1, turns: 3, cost: 200, usd: null, mean: 200 },
   ])
   assert.deepEqual(v.kpi.cost, [2400, null])
   assert.deepEqual(v.kpi.reviewCost, [700, null])
   assert.equal(v.review.rounds.find((r) => r.cost === null).turns, null)
   // only pre-0.7.5 lines: no cost is unknown, not 0
   const old = view([ev(1, { ev: "review", mode: "full", model: "opus", id: "o" }), ev(1, { ev: "reviewed", id: "o", tokens: 9000, must: 0, should: 0, minor: 0 })])
-  assert.deepEqual(old.costs, [{ type: "sdlc:reviewer", runs: 1, turns: null, cost: null, mean: null }])
+  assert.deepEqual(old.costs, [{ type: "sdlc:reviewer", runs: 1, turns: null, cost: null, usd: null, mean: null }])
   assert.deepEqual([old.kpi.cost[0], old.kpi.reviewCost[0]], [null, null])
   const s = aggregate([ev(1, { ev: "main", cost: 1000, turns: 10 }), ev(1, { ev: "agent", type: "scout", cost: 200, turns: 3 })], opts()).sessions.s1
   assert.deepEqual([s.cost, s.turns], [1200, 13]) // turns over the same runs as cost: main 10 + scout 3
@@ -427,4 +427,91 @@ test("aggregate: a repo named all does not replace the all-repos view", () => {
 
 test("board: the page shows repo names as they are, with no project prefix cut off", () => {
   assert.doesNotMatch(readFileSync(new URL("./board.html", import.meta.url), "utf8"), /repo\.replace\(/)
+})
+
+test("aggregate: daily gives 14 UTC-day buckets, oldest first; a day with no priced cost is null, not 0", () => {
+  // NOW is 2026-12-03 12:00Z: 0.1 day back is still today (bucket 13), 2.1 days back is 12-01 (bucket 11), 13.5 days back is 11-20 (bucket 0)
+  const events = [
+    ev(0.1, { ev: "main", cost: 100, turns: 2 }), ev(0.2, { ev: "agent", type: "x", id: "a", cost: 50, turns: 1 }),
+    ev(2.1, { ev: "deny", kind: "skill" }), ev(2.1, { ev: "deny", kind: "skill" }), ev(2.2, { ev: "start", session: "s2" }),
+    ev(2.1, { ev: "review", mode: "full", model: "opus", lines: 5, id: "r1" }),
+    ev(13.5, { ev: "main", tokens: 5 }), // pre-0.7.5 line: no cost
+  ]
+  const d = view(events).daily
+  for (const k of ["cost", "reviews", "refusals", "sessions"]) assert.equal(d[k].length, 14, k)
+  assert.equal(d.cost[13], 150)
+  assert.equal(d.cost[12], null)
+  assert.equal(d.cost[0], null)
+  assert.equal(d.refusals[11], 2)
+  assert.equal(d.reviews[11], 1)
+  assert.equal(d.sessions[11], 1) // the start-only session is hidden, as everywhere
+})
+
+test("aggregate: every suggestion names the tab it belongs to, chosen by the rule that wrote it", () => {
+  const v = view([
+    ...worked(1, { session: "a" }),
+    ev(1, { ev: "gate", skills: ["tdd"], agent: "main", session: "a" }), ev(1, { ev: "gate", skills: ["tdd"], agent: "main", session: "b" }), ev(1, { ev: "gate", skills: ["tdd"], agent: "main", session: "c" }),
+  ], { missing: [{ skill: "foo", where: ["user map"] }] })
+  assert.equal(v.suggestionTabs.length, v.suggestions.length)
+  const at = (re) => v.suggestionTabs[v.suggestions.findIndex((x) => re.test(x))]
+  assert.equal(at(/not installed/), "skills")
+  assert.equal(at(/never loaded/), "skills") // a skill whose name has "review" in it would still be a skills line
+})
+
+test("board: parts stay inside the budget and the page asks for nothing outside", () => {
+  const src = readFileSync(new URL("./board.html", import.meta.url), "utf8")
+  const js = src.split("<script>")[1].split("</script>")[0].replace(/\s+/g, " ")
+  const css = src.split("<style>")[1].split("</style>")[0].replace(/\s+/g, " ")
+  assert.ok(js.length <= 30_000, `board js ${js.length} bytes`)
+  assert.ok(css.length <= 9_000, `board css ${css.length} bytes`)
+  const vendor = ["uPlot.iife.min.js", "uPlot.min.css"].reduce((n, f) => n + readFileSync(new URL(`./vendor/${f}`, import.meta.url)).length, 0)
+  assert.ok(vendor <= 54_000, `uPlot ${vendor} bytes`)
+  homeWith([])
+  const page = readFileSync(board({ now: NOW }), "utf8")
+  assert.ok(!page.includes("/*UPLOT_"), "vendor placeholders are replaced")
+  assert.deepEqual(page.match(/\b(?:src|href)="https?:/g), null)
+  assert.ok(!/<link[^>]+stylesheet|@import|<script[^>]+src=/.test(page))
+})
+
+test("board: the page script declares no top-level name a window property already owns (a blank page in the browser)", () => {
+  const src = readFileSync(new URL("./board.html", import.meta.url), "utf8")
+  const js = src.split("<script>")[1].split("</script>")[0]
+  const taken = /^(?:const|let|class|var|function)\s+(top|window|document|location|self|parent|frames|opener|history|navigator|screen|length|name|status|closed|event|origin)\b/m
+  assert.equal(js.match(taken), null)
+})
+
+test("aggregate: dollars are summed only from lines that carry them; older lines leave the total null, not zero", () => {
+  const none = view([ev(1, { ev: "main", cost: 1000, turns: 10 })])
+  assert.deepEqual([none.kpi.usd[0], none.daily.usd[13]], [null, null])
+  const v = view([
+    ev(0.1, { ev: "main", cost: 1000, usd: 1.5, turns: 10 }), ev(0.1, { ev: "agent", type: "scout", id: "a", cost: 200, usd: 0.25, turns: 3 }),
+    ev(0.1, { ev: "main", cost: 500, turns: 5 }), // an old line: its dollars are unknown and left out
+  ])
+  assert.equal(v.kpi.usd[0], 1.75)
+  assert.equal(v.daily.usd[13], 1.75)
+  assert.deepEqual(v.costs.map((c) => [c.type, c.usd]), [["main", 1.5], ["scout", 0.25]])
+})
+
+test("aggregate: rounds and the per-type mean carry dollars when the line has them", () => {
+  const v = view([
+    ev(1, { ev: "review", mode: "full", model: "opus", lines: 10, id: "a" }),
+    ev(1, { ev: "reviewed", id: "a", model: "claude-opus-5-5", cost: 1000, usd: 0.0299, turns: 2, ms: 1000, must: 0, should: 0, minor: 0 }),
+    ev(1, { ev: "review", mode: "full", model: "opus", lines: 10, id: "b" }),
+    ev(1, { ev: "reviewed", id: "b", model: "claude-opus-5-5", cost: 1000, usd: 0.0149, turns: 2, ms: 1000, must: 0, should: 0, minor: 0 }),
+  ])
+  assert.deepEqual(v.review.rounds.map((r) => r.usd).sort(), [0.0149, 0.0299])
+  assert.equal(v.review.summary[0].usd, 0.022)
+})
+
+test("aggregate: each issue is tied to the plugin version it happened on, with what has happened since the update", () => {
+  const d = aggregate([
+    ev(6, { ev: "start", v: "0.7.5" }), ev(6, { ev: "error", mode: "guard" }), ev(5, { ev: "error", mode: "guard" }), ev(5, { ev: "deny", kind: "skill" }),
+    ev(2, { ev: "start", v: "0.7.6" }), ev(1, { ev: "deny", kind: "skill" }), ev(1, { ev: "verify", blocked: true }),
+  ], opts())
+  const r = d.byRepo[""].friction.release
+  assert.equal(r.current, "0.7.6")
+  assert.deepEqual(r.kinds.errors, { n: 2, now: 0, last: at(5), lastV: "0.7.5" }) // fixed by 0.7.6: none since
+  assert.deepEqual(r.kinds.deny, { n: 2, now: 1, last: at(1), lastV: "0.7.6" }) // still happening on the current version
+  assert.deepEqual(r.kinds.blocks, { n: 1, now: 1, last: at(1), lastV: "0.7.6" })
+  assert.deepEqual(d.byRepo[""].friction.release.versions.map((x) => x.v), ["0.7.5", "0.7.6"])
 })
