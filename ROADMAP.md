@@ -93,7 +93,7 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [x] Board redesign (docs/work/2026-12-03-board-redesign): verdict chips, hero tiles with sparklines, a uPlot chart,
   four tabs, bars instead of tables. Replaces the 0.7.0 size budget (100 KB, 10 KB JS) with: HTML at most 160 KB, uPlot
   at most 54 KB, own JS at most 30 KB, own CSS at most 9 KB, zero external requests; the test in `board.test.mjs` holds it.
-- [ ] Board, later: tokens for subagents other than the reviewer; cost in money; a statusline; per-repo health; history
+- [ ] Board, later: tokens for subagents other than the reviewer; dollars for sessions and for Codex or Gemini hosts; a statusline; per-repo health; history
   beyond the two trace files.
 - [ ] Board: findings for rounds on Codex, Gemini and Antigravity (no subagent transcript to read there).
 - [x] 0.6.2: the reviewer model follows the round: R1 and any follow-up over 60 changed code lines (or on a risky path) on opus, a smaller scoped follow-up on sonnet; `review` trace events record mode, model and lines so the tiers can be compared. Open: after ~10 reviews, compare findings per tier before moving the 60.
