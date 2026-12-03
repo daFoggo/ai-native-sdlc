@@ -11,11 +11,13 @@
 //   trace [--all|id]      print what skills were gated and loaded, per session (Reads of SKILL.md come from the Stop scan)
 //   skills                list installed skills that no stack map names
 //   fix on|off            mark the repo as fixing a bug: tests become read-only until `fix off`
-//   board                 write ~/.sdlc/board.html from the trace (hooks/board.mjs) and print its path
+//   board [repo] [--open] write ~/.sdlc/board.html from the trace (hooks/board.mjs), print its path, open it on a repo
+//   suggest <file...>     print the skills the repo maps to these files
+//   flush   PostInvocation Antigravity only: hand over the check text its PostToolUse could not
 // Usage: node sdlc.mjs <mode> [host]. Hosts: claude (also Codex, which speaks the same JSON), gemini, antigravity.
 // A repo opts in with .agents/sdlc.json or .claude/sdlc.json (machine-only overrides in sdlc.local.json beside it).
 // Without one the process modes exit 0 and print nothing. Skill routing by stack (hooks/stacks.json) and the skill trace
-// (`read`, `trace` modes) work in any repo: they only suggest skills found on this machine, once per skill and session.
+// (`trace` mode) work in any repo: they only suggest skills found on this machine, once per skill and session.
 
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
@@ -629,6 +631,41 @@ const transcriptFiles = (file) => {
   return [file, ...subs]
 }
 
+/** Price-weighted tokens ("input-equivalent") of transcript lines, at list prices relative to plain input: cache read
+ *  0.1, cache write 1.25 (5-minute) or 2 (1-hour), output 5. A reply written as several lines with one message id
+ *  counts once. { cost, turns } */
+export function usageCost(lines) {
+  const seen = new Set()
+  let cost = 0
+  let turns = 0
+  for (const o of lines) {
+    const m = o?.message
+    const u = m?.usage
+    if (!u || typeof u !== "object" || (m.id && seen.has(m.id))) continue
+    if (m.id) seen.add(m.id)
+    const n = (k, x = u) => Number(x?.[k]) || 0
+    const split = u.cache_creation && typeof u.cache_creation === "object"
+    const write = split
+      ? n("ephemeral_5m_input_tokens", u.cache_creation) * 1.25 + n("ephemeral_1h_input_tokens", u.cache_creation) * 2
+      : n("cache_creation_input_tokens") * 1.25
+    cost += n("input_tokens") + n("cache_read_input_tokens") * 0.1 + write + n("output_tokens") * 5
+    turns++
+  }
+  return { cost: Math.round(cost), turns }
+}
+/** The whole JSON lines of a transcript that carry usage; a broken line is skipped. Only these are parsed: the
+ *  rest (tool results) can be megabytes. */
+const usageLines = (text) =>
+  text.split("\n").flatMap((l) => {
+    if (!l.includes('"usage"')) return []
+    try {
+      const o = JSON.parse(l)
+      return o?.isSidechain === true ? [] : [o] // an older host wrote subagent turns into the main file
+    } catch {
+      return []
+    }
+  })
+
 /** At Stop: Reads of a SKILL.md in the session's transcripts are loads of library skills (the host does not list them).
  *  Reads only what was written since the last Stop, so it costs nothing per Read and little per turn. */
 export function scanTranscript(input) {
@@ -645,16 +682,21 @@ export function scanTranscript(input) {
       } catch {}
       const [text, used] = tailText(f, from)
       for (const r of skillReads(text)) trace({ ev: "load", via: "read", skill: r.skill, session: r.session ?? session, agent: r.agent, repo })
+      if (f === file) {
+        // The main session's cost since the last Stop; subagents are costed whole when they finish.
+        const { cost, turns } = usageCost(usageLines(text))
+        if (turns) trace({ ev: "main", cost, turns, session, repo })
+      }
       writeFileSync(mark, String(used))
     } catch {} // a transcript we cannot read costs only the trace
   }
-  reviewerResults(file, session, repo)
+  subagentResults(file, session, repo)
 }
 
-/** Each finished sdlc:reviewer of the session, once: the model it ran on, its tokens (the context it ended with plus its
- *  last reply), how long it ran, and its `Counts:` line. Claude Code writes subagents/agent-<id>.meta.json beside the
- *  transcript; other hosts have none, and their reviews keep only the dispatch event. */
-function reviewerResults(file, session, repo) {
+/** Each finished subagent of the session, once: its type, the model it ran on, its weighted cost and turns, how long it
+ *  ran and when it ended; a reviewer (`reviewed`) also its `Counts:` line. Claude Code writes
+ *  subagents/agent-<id>.meta.json beside the transcript; other hosts have none, and their reviews keep only the dispatch. */
+function subagentResults(file, session, repo) {
   const sub = join(dirname(file), basename(file, ".jsonl"), "subagents")
   let metas = []
   try {
@@ -665,7 +707,7 @@ function reviewerResults(file, session, repo) {
       const mark = join(tmpdir(), `sdlc-reviewed-${createHash("sha1").update(join(sub, m)).digest("hex").slice(0, 12)}`)
       if (existsSync(mark)) continue
       const meta = JSON.parse(readFileSync(join(sub, m), "utf8"))
-      if (meta?.agentType !== "sdlc:reviewer" || meta.finished !== true) continue
+      if (meta?.finished !== true) continue
       const lines = readFileSync(join(sub, m.replace(/\.meta\.json$/, ".jsonl")), "utf8").split("\n").flatMap((l) => {
         try {
           return [JSON.parse(l)]
@@ -682,12 +724,14 @@ function reviewerResults(file, session, repo) {
       const text = reply.flatMap((msg) => (Array.isArray(msg.content) ? msg.content : []))
         .map((b) => (b?.type === "text" ? b.text : b?.type === "tool_use" && b.name === "SubagentHandback" ? b.input?.message : null))
         .filter((s) => typeof s === "string").join("\n")
-      const c = text.match(/Counts:\s*must=(\d+)\s+should=(\d+)\s+minor=(\d+)/)
-      const u = last.usage ?? {}
-      const tokens = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens", "output_tokens"].reduce((n, k) => n + (Number(u[k]) || 0), 0)
+      const { cost, turns } = usageCost(said)
       const ts = lines.map((o) => Date.parse(o?.timestamp)).filter(Number.isFinite)
-      trace({ ev: "reviewed", id: meta.toolUseId, model: last.model, tokens: tokens || null, ms: ts.length ? ts.at(-1) - ts[0] : null,
-        must: c ? Number(c[1]) : null, should: c ? Number(c[2]) : null, minor: c ? Number(c[3]) : null, session, repo })
+      const run = { id: meta.toolUseId, model: last.model, cost: turns ? cost : null, turns, ms: ts.length ? ts.at(-1) - ts[0] : null, at: ts.length ? new Date(ts.at(-1)).toISOString() : null }
+      if (meta.agentType !== "sdlc:reviewer") trace({ ev: "agent", type: String(meta.agentType ?? "?"), ...run, session, repo })
+      else {
+        const c = text.match(/Counts:\s*must=(\d+)\s+should=(\d+)\s+minor=(\d+)/)
+        trace({ ev: "reviewed", ...run, must: c ? Number(c[1]) : null, should: c ? Number(c[2]) : null, minor: c ? Number(c[3]) : null, session, repo })
+      }
       writeFileSync(mark, "")
     } catch {} // an unreadable reviewer costs only its line
   }
@@ -1054,8 +1098,11 @@ export function configProblems(root, c, home = homedir()) {
     if (typeof c[k] !== "string") continue
     // Inside the repo a missing folder is made on first use; outside it (a sibling repo) it is a dead path (P5).
     const dir = dirname(resolve(root, c[k]))
-    if (posixRelative(root, dir).startsWith("..") && !existsSync(dir)) out.push(`${k}: folder ${posixRelative(root, dir)} does not exist`)
+    if (!posixRelative(root, dir).startsWith("..")) continue
+    out.push(existsSync(dir) ? `${k}: ${posixRelative(root, resolve(root, c[k]))} is outside this repo, so another repo gets this repo's ${k}` : `${k}: folder ${posixRelative(root, dir)} does not exist`)
   }
+  if (skillMap(c).some((s) => s.also !== undefined && !(Array.isArray(s.also) && s.also.every((x) => typeof x === "string"))))
+    out.push("skills: also must be a list of skill names; the others are ignored")
   if (c.verifyFast !== undefined && (typeof c.verifyFast !== "string" || !c.verifyFast.trim() || typeof c.verify !== "string" || !c.verify.trim()))
     out.push("verifyFast: set a non-empty quick command and keep verify for the full handoff check")
   if (typeof c.map === "string" && !existsSync(join(root, c.map, "map.json")))
@@ -1162,6 +1209,26 @@ export function skillDirs() {
 }
 /** The host lists no skill from the library, so without this line an agent finds one only if it guesses to look.
  *  Said every session: the path to the catalog is the one thing it cannot work out alone. */
+/** The library's INDEX.md as skill -> every skill in its `## Section` (itself included). Empty when there is no index
+ *  or it has another shape. Feeds the skills "on hand" for a kind of work: advice, never a gate. */
+export function libraryGroups(home = userHome()) {
+  const groups = new Map()
+  let section = null
+  try {
+    for (const l of readFileSync(join(home, ".agents", "skills-library", "INDEX.md"), "utf8").split(/\r?\n/)) {
+      if (l.startsWith("## ")) section = []
+      const m = section && l.match(/^- \*\*([^*]+)\*\*/)
+      if (m) {
+        section.push(m[1])
+        groups.set(m[1], section)
+      }
+    }
+  } catch {} // no library
+  return groups
+}
+/** A map entry's `also`, when it is a list of names. */
+export const alsoOf = (k) => (Array.isArray(k?.also) ? k.also.filter((x) => typeof x === "string") : [])
+
 function libraryLine() {
   const lib = join(userHome(), ".agents", "skills-library")
   try {
@@ -1339,8 +1406,8 @@ function main() {
     const args = process.argv.slice(3)
     const repo = args.find((a) => !a.startsWith("--")) ?? repoOf(process.cwd())
     return import("./board.mjs").then((m) => {
-      const file = m.board({ repo })
-      console.log(file)
+      const { file, text } = m.board({ repo, withText: true })
+      console.log(`${file}\n${text}`) // the path first: scripts read line 1
       if (args.includes("--open")) openFile(file)
     }).catch((e) => {
       trace({ ev: "error", mode: "board" })

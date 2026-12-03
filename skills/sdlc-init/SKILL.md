@@ -66,8 +66,10 @@ one runs for dozens of turns.
    - Without `skills`, the repo is routed by its detected stack (`hooks/stacks.json`, skills found on this machine): set
      `"stacks": false` to opt out, or write `skills` to curate (a non-empty list replaces the stack map).
    - `skills` maps code paths to the skills the repo installs for them (`{ "glob": "apps/**/*.tsx", "skill":
-     "vercel-react-best-practices" }`): the guard refuses the first edit of a matching file once, naming every
-     skill of that edit the agent has not loaded. Map only skills the model can invoke (no
+     "vercel-react-best-practices", "label": "Edit React components" }`): the guard refuses the first edit of a
+     matching file once, naming every skill of that edit the agent has not loaded. `label` names the work in a few
+     words for the board's Skills tab. Write it in English, like the rest of the board, whatever language the
+     conversation uses. Map only skills the model can invoke (no
      `disable-model-invocation: true`; those are refused by the host), and only where the skill's own description
      names that code. Keep repo skills in `.agents/skills/` (with `.claude/skills/` pointing at it): the refusal
      gives that path to Read when a session opened in a parent folder does not list them. A skill from a shared

@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, verify } from "./sdlc.mjs"
+import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 
@@ -223,7 +223,7 @@ test("start names where artifacts and debt go, from sdlc.json or the defaults", 
 test("start reports config that can never work (pilot P3, P5); a healthy config adds nothing", () => {
   const ok = repo({ artifacts: "plans", debt: "TODO.md", skills: [{ glob: "**", skill: "a" }] })
   assert.doesNotMatch(start({ cwd: ok }), /Config problems/)
-  // A list of globs is a valid entry (wattprint-web maps one skill to two apps); 0.5.6 called it malformed.
+  // A list of globs is a valid entry (a web repo maps one skill to two apps); 0.5.6 called it malformed.
   const list = repo({ skills: [{ glob: ["a/**", "b/**"], skill: "c" }] })
   assert.doesNotMatch(start({ cwd: list }), /Config problems/)
   assert.match(execFileSync("node", [SCRIPT, "suggest", "b/x.ts"], { cwd: list, encoding: "utf8" }), /`c`/)
@@ -236,6 +236,12 @@ test("start reports config that can never work (pilot P3, P5); a healthy config 
   assert.match(m, /map: docs\/map\/map\.json does not exist/)
   assert.match(m, /unknown key denybash/)
   assert.doesNotMatch(m, /\$schema/)
+  // 0.7.5: debt in a sibling repo that exists (wattprint-fastapi wrote into wattprint-nextjs); `also` that is not a list.
+  const sib = mkdtempSync(join(BASE, "sib-"))
+  const out = start({ cwd: repo({ debt: `../${basename(sib)}/ROADMAP.md`, skills: [{ glob: "**", skill: "a", also: "b" }] }) })
+  assert.match(out, new RegExp(`debt: \\.\\./${basename(sib)}/ROADMAP\\.md is outside this repo`))
+  assert.match(out, /skills: also must be a list of skill names/)
+  assert.doesNotMatch(start({ cwd: repo({ skills: [{ glob: "**", skill: "a", also: ["b"] }] }) }), /Config problems/)
   // P3: a mapped skill a settings layer turns off; a later layer can turn it back on.
   const home = mkdtempSync(join(BASE, "home-"))
   mkdirSync(join(home, ".claude"))
@@ -1387,7 +1393,7 @@ test("trace: a hook that throws records an error event", () => {
   assert.deepEqual(events(home).filter((e) => e.ev === "error").map((e) => e.mode), ["guard"])
 })
 
-test("trace: a finished reviewer's tokens, model and counts are recorded once", () => {
+test("trace: every finished subagent is recorded once with its weighted cost; a reviewer also with its counts", () => {
   const home = homeFor()
   const root = repo({})
   const tf = join(home, "s1.jsonl")
@@ -1409,11 +1415,37 @@ test("trace: a finished reviewer's tokens, model and counts are recorded once", 
   agent("a5", { agentType: "sdlc:reviewer", finished: true, toolUseId: "toolu_5" }, [msg("2026-12-03T10:00:00.000Z", "reading"), handback])
   scanTranscript({ transcript_path: tf, session_id: "s1", cwd: root })
   scanTranscript({ transcript_path: tf, session_id: "s1", cwd: root })
-  const got = events(home).filter((e) => e.ev === "reviewed").sort((a, b) => a.id.localeCompare(b.id))
+  const got = events(home).filter((e) => e.ev === "reviewed" || e.ev === "agent").sort((a, b) => a.id.localeCompare(b.id))
+  // per line: 2 + 625 × 1.25 + 35524 × 0.1 + 981 × 5 = 9240.65; the handback line: 2 + 787.5 + 5037 + 6015 = 11841.5
   assert.deepEqual(got.map(({ t, session, ...rest }) => rest), [
-    { ev: "reviewed", id: "toolu_1", model: "claude-sonnet-5-5", tokens: 37132, ms: 90000, must: 1, should: 2, minor: 0, repo: basename(root) },
-    { ev: "reviewed", id: "toolu_2", model: "claude-opus-5-5", tokens: 37132, ms: 0, must: null, should: null, minor: null, repo: basename(root) },
-    { ev: "reviewed", id: "toolu_5", model: "claude-opus-5-5", tokens: 52205, ms: 120000, must: 0, should: 1, minor: 4, repo: basename(root) },
+    { ev: "reviewed", id: "toolu_1", model: "claude-sonnet-5-5", cost: 18481, turns: 2, ms: 90000, at: "2026-12-03T10:01:30.000Z", must: 1, should: 2, minor: 0, repo: basename(root) },
+    { ev: "reviewed", id: "toolu_2", model: "claude-opus-5-5", cost: 9241, turns: 1, ms: 0, at: "2026-12-03T10:00:00.000Z", must: null, should: null, minor: null, repo: basename(root) },
+    { ev: "agent", type: "scout", id: "toolu_4", model: "claude-sonnet-5-5", cost: 9241, turns: 1, ms: 0, at: "2026-12-03T10:00:00.000Z", repo: basename(root) },
+    { ev: "reviewed", id: "toolu_5", model: "claude-opus-5-5", cost: 21082, turns: 2, ms: 120000, at: "2026-12-03T10:02:00.000Z", must: 0, should: 1, minor: 4, repo: basename(root) },
+  ])
+})
+
+test("usageCost: price weights, a 1-hour cache write at 2, and one count per message id", () => {
+  const u = { input_tokens: 2, cache_read_input_tokens: 1000, cache_creation_input_tokens: 100, cache_creation: { ephemeral_1h_input_tokens: 100, ephemeral_5m_input_tokens: 0 }, output_tokens: 10 }
+  const line = (id, usage) => ({ type: "assistant", message: { id, usage } })
+  // m1 is one reply written as two lines: 2 + 100 + 200 + 50; m2 has no split: 40 × 1.25
+  assert.deepEqual(usageCost([line("m1", u), line("m1", u), line("m2", { input_tokens: 0, cache_creation_input_tokens: 40, output_tokens: 0 }), { type: "user" }]), { cost: 402, turns: 2 })
+  assert.deepEqual(usageCost([]), { cost: 0, turns: 0 })
+})
+
+test("trace: each Stop records the main session's cost since the last Stop", () => {
+  const home = homeFor()
+  const root = repo({})
+  const tf = join(home, "m1.jsonl")
+  const line = (id) => JSON.stringify({ type: "assistant", message: { id, usage: { input_tokens: 10, output_tokens: 2 } } })
+  writeFileSync(tf, [line("a"), line("a"), line("b")].join("\n") + "\n")
+  scanTranscript({ transcript_path: tf, session_id: "m1", cwd: root })
+  writeFileSync(tf, [line("a"), line("a"), line("b"), line("c")].join("\n") + "\n" + '{"type":"assistant","message":{"id":"d","usa')
+  scanTranscript({ transcript_path: tf, session_id: "m1", cwd: root })
+  scanTranscript({ transcript_path: tf, session_id: "m1", cwd: root }) // nothing new: no event
+  assert.deepEqual(events(home).filter((e) => e.ev === "main").map(({ t, ...e }) => e), [
+    { ev: "main", cost: 40, turns: 2, session: "m1", repo: basename(root) },
+    { ev: "main", cost: 20, turns: 1, session: "m1", repo: basename(root) },
   ])
 })
 

@@ -17,24 +17,27 @@ const NOW = Date.parse("2026-12-03T12:00:00.000Z")
 const at = (days) => new Date(NOW - days * DAY).toISOString()
 const ev = (days, o) => ({ t: at(days), session: "s1", repo: "app", ...o })
 const opts = (o = {}) => ({ now: NOW, missing: [], fresh: [], ...o })
-const view = (events, o, key = "all") => aggregate(events, opts(o)).byRepo[key]
+const view = (events, o, key = "") => aggregate(events, opts(o)).byRepo[key]
 
 test("aggregate: an empty trace gives an all view with zeros and no sessions", () => {
   const d = aggregate([], opts())
   assert.deepEqual(d.repos, [])
   assert.equal(d.starts, null)
-  const v = d.byRepo.all
+  const v = d.byRepo[""]
   assert.deepEqual(v.kpi.sessions, [0, null])
   assert.deepEqual(v.sessions, [])
   assert.deepEqual(v.suggestions, [])
 })
 
+// A session counts once it does something besides start (start-only sessions are hidden).
+const worked = (days, o) => [ev(days, { ev: "start", ...o }), ev(days, { ev: "check", result: "ok", ms: 1, ...o })]
+
 test("aggregate: this week against last week, and last week null before the trace starts", () => {
-  const full = [ev(13, { ev: "start", session: "a" }), ev(9, { ev: "start", session: "b" }), ev(2, { ev: "start", session: "c" }), ev(1, { ev: "start", session: "d" })]
+  const full = [worked(13, { session: "a" }), worked(9, { session: "b" }), worked(2, { session: "c" }), worked(1, { session: "d" })].flat()
   assert.deepEqual(view(full).kpi.sessions, [2, 2])
-  const late = [ev(5, { ev: "start", session: "a" }), ev(1, { ev: "start", session: "b" })]
+  const late = [worked(5, { session: "a" }), worked(1, { session: "b" })].flat()
   const d = aggregate(late, opts())
-  assert.deepEqual(d.byRepo.all.kpi.sessions, [2, null])
+  assert.deepEqual(d.byRepo[""].kpi.sessions, [2, null])
   assert.equal(d.starts, at(5))
   assert.deepEqual(view([ev(20, { ev: "start", session: "old" })]).kpi.sessions, [0, 0]) // older than 14 days: dropped, but last week is known
 })
@@ -45,7 +48,7 @@ test("aggregate: interleaved sessions stay apart", () => {
     ev(1, { ev: "gate", skills: ["x"], agent: "main", session: "b" }),
     ev(1, { ev: "load", skill: "plug:x", agent: "main", session: "a" }),
   ], opts())
-  const v = d.byRepo.all
+  const v = d.byRepo[""]
   assert.deepEqual(v.skills, [{ skill: "x", gated: 2, loaded: 1, never: 1 }])
   assert.deepEqual(v.kpi.gatedPct, [50, null]) // the trace starts this week: last week unknown
   const s = Object.fromEntries(v.sessions.map((id) => [id, [d.sessions[id].gated, d.sessions[id].loaded, d.sessions[id].details.never]]))
@@ -55,7 +58,7 @@ test("aggregate: interleaved sessions stay apart", () => {
 test("aggregate: old events without repo count under all only", () => {
   const d = aggregate([ev(1, { ev: "deny", kind: "protect", repo: undefined }), ev(1, { ev: "deny", kind: "protect" })], opts())
   assert.deepEqual(d.repos, ["app"])
-  assert.deepEqual(d.byRepo.all.kpi.refusals[0], 2)
+  assert.deepEqual(d.byRepo[""].kpi.refusals[0], 2)
   assert.deepEqual(d.byRepo.app.kpi.refusals[0], 1)
 })
 
@@ -75,16 +78,16 @@ test("aggregate: repo filter keeps only that repo's sessions and figures", () =>
 test("aggregate: a reviewed line joins its review by id; missing counts stay null", () => {
   const v = view([
     ev(1, { ev: "review", mode: "full", model: "opus", lines: null, id: "u1" }),
-    ev(1, { ev: "reviewed", id: "u1", model: "claude-opus-5-5", tokens: 60000, ms: 120000, must: 1, should: 2, minor: 3 }),
+    ev(1, { ev: "reviewed", id: "u1", model: "claude-opus-5-5", cost: 60000, turns: 20, ms: 120000, must: 1, should: 2, minor: 3 }),
     ev(1, { ev: "review", mode: "scoped", model: "sonnet", lines: 40, id: "u2" }),
-    ev(1, { ev: "reviewed", id: "u2", model: "claude-sonnet-5-5", tokens: 20000, ms: 60000, must: null, should: null, minor: null }),
-    ev(1, { ev: "review", mode: "scoped", model: "sonnet", lines: 30 }), // a host with no transcript: no result
+    ev(1, { ev: "reviewed", id: "u2", model: "claude-sonnet-5-5", cost: 20000, turns: 6, ms: 60000, must: null, should: null, minor: null }),
+    ev(1, { ev: "review", mode: "scoped", model: "sonnet", lines: 30, session: "other" }), // a host with no transcript: no result
   ])
   const byMode = Object.fromEntries(v.review.summary.map((r) => [`${r.mode}/${r.model}`, r]))
-  assert.deepEqual(byMode["full/opus"], { mode: "full", model: "opus", rounds: 1, tokens: 60000, lines: null, must: 1, should: 2, minor: 3 })
-  assert.deepEqual(byMode["scoped/sonnet"], { mode: "scoped", model: "sonnet", rounds: 2, tokens: 20000, lines: 35, must: null, should: null, minor: null })
+  assert.deepEqual(byMode["full/opus"], { mode: "full", model: "opus", rounds: 1, cost: 60000, turns: 20, lines: null, must: 1, should: 2, minor: 3 })
+  assert.deepEqual(byMode["scoped/sonnet"], { mode: "scoped", model: "sonnet", rounds: 2, cost: 20000, turns: 6, lines: 35, must: null, should: null, minor: null })
   assert.deepEqual(v.kpi.reviews, [3, null])
-  assert.deepEqual(v.kpi.tokens, [80000, null])
+  assert.deepEqual(v.kpi.reviewCost, [80000, null])
   assert.equal(v.review.rounds.length, 3)
 })
 
@@ -111,10 +114,10 @@ test("aggregate: suggestions follow the thresholds, worst first, at most five", 
 })
 
 test("aggregate: 60 newest sessions only, newest first, with versions in order", () => {
-  const events = Array.from({ length: 70 }, (_, i) => ev(i / 10, { ev: "start", session: `s${i}`, v: i < 30 ? "0.7.0" : "0.6.2" }))
+  const events = Array.from({ length: 70 }, (_, i) => worked(i / 10, { session: `s${i}`, v: i < 30 ? "0.7.0" : "0.6.2" })).flat()
   const d = aggregate(events, opts())
-  assert.equal(d.byRepo.all.sessions.length, 60)
-  assert.equal(d.byRepo.all.sessions[0], "s0")
+  assert.equal(d.byRepo[""].sessions.length, 60)
+  assert.equal(d.byRepo[""].sessions[0], "s0")
   assert.equal(Object.keys(d.sessions).length, 60)
   assert.deepEqual(d.versions.map((x) => x.v), ["0.6.2", "0.7.0"])
 })
@@ -128,17 +131,27 @@ const homeWith = (lines) => {
   return home
 }
 
-test("board: writes board.html under SDLC_HOME and the CLI prints its path", () => {
-  const home = homeWith([JSON.stringify(ev(1, { ev: "start", v: "0.7.0" }))])
+test("board: the CLI prints the page path, then the verdicts and the main numbers as text", () => {
+  const home = homeWith([...worked(1, { v: "0.7.5" }), ev(1, { ev: "main", cost: 12345, turns: 9 })].map((e) => JSON.stringify(e)))
   const out = spawnSync("node", [SCRIPT, "board"], { encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
   assert.equal(out.status, 0, out.stderr)
-  assert.equal(out.stdout.trim(), join(home, ".sdlc", "board.html"))
-  assert.match(readFileSync(out.stdout.trim(), "utf8"), /<title>sdlc board<\/title>/)
+  const [path, ...rest] = out.stdout.trim().split(/\r?\n/)
+  assert.equal(path, join(home, ".sdlc", "board.html"))
+  assert.match(readFileSync(path, "utf8"), /<title>sdlc board<\/title>/)
+  const text = rest.join("\n")
+  for (const q of ["Are skills used?", "Is review worth its cost?", "Is the plugin in the way?", "Are installed plugins used?"]) assert.ok(text.includes(q), q)
+  assert.match(text, /1 session this week, cost 12,345 eq/)
+  assert.match(text, /main 12,345 eq in 9 turns/)
 })
 
-test("board: an empty trace still renders the no-trace sentence", () => {
-  const html = readFileSync((homeWith([]), board({ now: NOW })), "utf8")
-  assert.match(html, /No trace yet\. Work in a repo with the plugin, then run this again\./)
+test("board: with no trace the CLI says so, and only the page script writes the no-trace sentence", () => {
+  const home = homeWith([])
+  const out = spawnSync("node", [SCRIPT, "board"], { encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+  assert.match(out.stdout, /\nNo trace yet\./)
+  const html = readFileSync(board({ now: NOW }), "utf8")
+  // an agent that reads the file outside the script must not see an empty board on a full trace
+  assert.doesNotMatch(html.replace(/<script[\s\S]*?<\/script>/g, ""), /No trace yet/)
+  assert.match(html, /No trace yet\. Work in a repo with the plugin, then run this again\./) // in the script only
 })
 
 test("board: names are escaped", () => {
@@ -163,7 +176,7 @@ test("board: a 2 MB trace renders under 100 KB in under 300 ms", () => {
     lines.push(JSON.stringify(ev(d, { ev: "check", result: i % 9 ? "ok" : "pending", ms: 300 + (i % 50) * 100, ...s })))
     lines.push(JSON.stringify(ev(d, { ev: "deny", kind: kinds[i % 5], ...s })))
     if (i % 10 === 0) lines.push(JSON.stringify(ev(d, { ev: "verify", result: i % 30 ? "ok" : "fail", blocked: !(i % 30), ms: 20000, ...s })))
-    if (i % 25 === 0) lines.push(JSON.stringify(ev(d, { ev: "review", mode: i % 50 ? "scoped" : "full", model: "opus", lines: 40, id: `u${i}`, ...s })), JSON.stringify(ev(d, { ev: "reviewed", id: `u${i}`, model: "claude-opus-5-5", tokens: 50000, ms: 90000, must: 1, should: 0, minor: 2, ...s })))
+    if (i % 25 === 0) lines.push(JSON.stringify(ev(d, { ev: "review", mode: i % 50 ? "scoped" : "full", model: "opus", lines: 40, id: `u${i}`, ...s })), JSON.stringify(ev(d, { ev: "reviewed", id: `u${i}`, model: "claude-opus-5-5", cost: 150000, turns: 20, at: at(d), ms: 90000, must: 1, should: 0, minor: 2, ...s })), JSON.stringify(ev(d, { ev: "main", cost: 90000, turns: 12, ...s })), JSON.stringify(ev(d, { ev: "agent", type: `type-${i % 7}`, id: `g${i}`, cost: 9000, turns: 4, ...s })))
   }
   homeWith(lines)
   const t0 = performance.now()
@@ -182,8 +195,38 @@ test("board: new skills come from the user's own folders, not the plugin cache; 
   writeFileSync(join(home, ".agents/skills-map.json"), JSON.stringify([{ id: "mine", when: ["package.json"], skills: [{ skill: "gone-skill", glob: "**" }] }]))
   const html = readFileSync(board({ now: NOW }), "utf8")
   const data = JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
-  assert.deepEqual(data.byRepo.all.fresh, ["new-one"])
-  assert.deepEqual(data.byRepo.all.missing, [{ skill: "gone-skill", where: ["user map"] }])
+  assert.deepEqual(data.byRepo[""].fresh, ["new-one"])
+  assert.deepEqual(data.byRepo[""].missing, [{ skill: "gone-skill", where: ["user map"] }])
+})
+
+test("board: each map row lists the skills on hand for its work: the library section of its skill, plus `also`", () => {
+  const home = homeWith([JSON.stringify(ev(1, { ev: "start" }))])
+  mkdirSync(join(home, ".agents/skills-library/impeccable"), { recursive: true })
+  writeFileSync(join(home, ".agents/skills-library/INDEX.md"), "# Index\n\n## React, UI & Design (3)\n- **impeccable**: x\n- **vercel-react-best-practices**: y\n- **taste-skill**: z\n\n## SEO (1)\n- **seo-audit**: s\n")
+  const repo = mkdtempSync(join(BASE, "repo-"))
+  mkdirSync(join(repo, ".claude"), { recursive: true })
+  writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [
+    { glob: "**/*.tsx", skill: "vercel-react-best-practices", also: ["emil-design-eng", "impeccable"] },
+    { glob: "**/*.tsx", skill: "taste-skill" },
+    { glob: "**/*.py", skill: "fastapi", also: "not-a-list" },
+  ] }))
+  writeFileSync(join(home, ".sdlc/state.json"), JSON.stringify({ repos: { demo: repo } }))
+  const data = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
+  // the same work's required skills (taste-skill, vercel-react-best-practices) are not repeated as on hand
+  assert.deepEqual(data.maps.demo.map((m) => m.also), [["emil-design-eng", "impeccable"], ["emil-design-eng", "impeccable"], []])
+  assert.ok(data.inventory.find((x) => x.skill === "impeccable").uses.some((u) => u.repo === "demo" && u.onHand))
+  // R1-1: a section larger than the 12 the page shows: every on-hand skill still counts as tied in the inventory
+  const big = Array.from({ length: 15 }, (_, i) => `big-${String(i).padStart(2, "0")}`)
+  for (const s of big) mkdirSync(join(home, ".agents/skills-library", s), { recursive: true })
+  writeFileSync(join(home, ".agents/skills-library/INDEX.md"), `## Big (15)\n${big.map((s) => `- **${s}**: x`).join("\n")}\n`)
+  writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [{ glob: "**", skill: "big-00" }] }))
+  const wide = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
+  assert.deepEqual([wide.maps.demo[0].also.length, wide.maps.demo[0].alsoMore], [12, 2])
+  assert.deepEqual(big.slice(1).filter((s) => !wide.inventory.find((x) => x.skill === s).uses.some((u) => u.onHand)), [])
+  rmSync(join(home, ".agents/skills-library/INDEX.md"))
+  writeFileSync(join(repo, ".claude/sdlc.json"), JSON.stringify({ skills: [{ glob: "**/*.tsx", skill: "vercel-react-best-practices", also: ["emil-design-eng", "impeccable"] }] }))
+  const bare = JSON.parse(readFileSync(board({ now: NOW }), "utf8").match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
+  assert.deepEqual(bare.maps.demo[0].also, ["emil-design-eng", "impeccable"]) // no index: only what the entry names
 })
 
 test("board: a repo map skill that lives in the repo's own skills folder is not missing, and the page gets the map rows", () => {
@@ -194,7 +237,7 @@ test("board: a repo map skill that lives in the repo's own skills folder is not 
   writeFileSync(join(home, ".sdlc/state.json"), JSON.stringify({ repos: { demo: repo } }))
   const html = readFileSync(board({ now: NOW }), "utf8")
   const data = JSON.parse(html.match(/<script type="application\/json" id="data">(.*?)<\/script>/s)[1])
-  assert.deepEqual(data.byRepo.all.missing, [{ skill: "gone-skill", where: ["repo demo"] }])
+  assert.deepEqual(data.byRepo[""].missing, [{ skill: "gone-skill", where: ["repo demo"] }])
   assert.deepEqual(data.maps.demo.map((m) => [m.skill, m.installed]), [["local-skill", true], ["gone-skill", false]])
 })
 
@@ -205,8 +248,8 @@ test("aggregate: after an upgrade from 0.6.x, last week is unknown until the fir
   assert.equal(d.lastKnown, false)
   assert.equal(d.since, at(3))
   assert.equal(d.starts, at(10)) // the page is not empty: old lines still show
-  assert.deepEqual(d.byRepo.all.kpi.refusals, [5, null])
-  assert.deepEqual(d.byRepo.all.suggestions, ["denyBash refused 5 times (last week —): review that rule."])
+  assert.deepEqual(d.byRepo[""].kpi.refusals, [5, null])
+  assert.deepEqual(d.byRepo[""].suggestions, ["denyBash refused 5 times (last week —): review that rule."])
   const later = aggregate([...events, ev(9, { ev: "start", v: "0.7.0", session: "first" })], opts())
   assert.equal(later.partial, true) // started inside last week
 })
@@ -238,41 +281,99 @@ test("board: a failure is one line on stderr and exit 1, not a stack trace", () 
 test("aggregate: plugin use counts plugin:skill loads and flags installed plugins never loaded", () => {
   const events = [ev(1, { ev: "load", skill: "modern-web-guidance:modern-web-guidance", via: "skill" }), ev(2, { ev: "load", skill: "modern-web-guidance:modern-web-guidance", via: "skill" }),
     ev(1, { ev: "load", skill: "dataviz", via: "skill" })]
-  const { used, idle } = view(events, { installed: ["modern-web-guidance", "superpowers", "ponytail"] }).plugins
-  assert.deepEqual(used.map((p) => [p.name, p.loads, p.installed]), [["modern-web-guidance", 2, true]]) // a bare skill name is no plugin
-  assert.deepEqual(idle, [{ name: "ponytail", hook: true }, { name: "superpowers", hook: false }])
+  const { used, idle, hooks } = view([...events, ev(1, { ev: "load", skill: "anthropic-skills:pdf", via: "skill" })], { installed: ["modern-web-guidance", "superpowers", "ponytail"] }).plugins
+  // a bare skill name is no plugin; a desktop-app plugin is used but not from a plugin install
+  assert.deepEqual(used.map((p) => [p.name, p.loads, p.installed]), [["modern-web-guidance", 2, true], ["anthropic-skills", 1, false]])
+  assert.deepEqual(idle, ["superpowers"])
+  assert.deepEqual(hooks, ["ponytail"]) // works through hooks: apart from the idle ones
+})
+
+test("aggregate: loads count by bare skill name", () => {
+  const v = view([ev(1, { ev: "load", skill: "sdlc" }), ev(1, { ev: "load", skill: "sdlc:sdlc" })])
+  assert.deepEqual(v.loads, { sdlc: 2 })
+})
+
+test("aggregate: a session with only start lines is neither counted nor listed", () => {
+  const v = view([ev(1, { ev: "start", session: "s1" }), ev(1, { ev: "gate", skills: ["a"], session: "s1" }), ev(1, { ev: "start", session: "s2" }), ev(1, { ev: "start", session: "s2" })])
+  assert.deepEqual(v.kpi.sessions, [1, null])
+  assert.deepEqual(v.sessions, ["s1"])
+})
+
+test("aggregate: an id-less dispatch joins the next result of its session; a result alone is timed by its last message", () => {
+  const v = view([
+    ev(2, { ev: "review", mode: "full", model: "opus" }), // traced before 0.7.0: no id
+    ev(1, { ev: "reviewed", id: "x1", model: "claude-opus-5-5", cost: 900, turns: 9, at: at(1.9), must: 1, should: 0, minor: 0 }),
+    ev(1, { ev: "reviewed", id: "x2", model: "claude-sonnet-5-5", cost: 100, turns: 2, at: at(1.5), session: "s9", must: 0, should: 0, minor: 0 }),
+  ])
+  assert.equal(v.review.rounds.length, 2)
+  const [alone, joined] = v.review.rounds
+  assert.deepEqual([joined.mode, joined.cost, joined.turns, joined.t], ["full", 900, 9, at(2).slice(0, 16)])
+  assert.deepEqual([alone.mode, alone.cost, alone.t], ["?", 100, at(1.5).slice(0, 16)])
+  // R1-2: two id-less dispatches in one session, both before both results: each takes its own result
+  const two = view([
+    ev(3, { ev: "review", mode: "full", model: "opus" }), ev(2.9, { ev: "review", mode: "scoped", model: "sonnet" }),
+    ev(2.5, { ev: "reviewed", id: "y1", cost: 500, turns: 5 }), ev(2, { ev: "reviewed", id: "y2", cost: 50, turns: 1 }),
+  ])
+  assert.deepEqual(two.review.rounds.map((r) => [r.mode, r.cost]).sort(), [["full", 500], ["scoped", 50]])
+  assert.deepEqual(two.kpi.reviewCost, [550, null])
+})
+
+test("aggregate: cost by agent type, the main session first; old token lines are not cost", () => {
+  const v = view([
+    ev(1, { ev: "main", cost: 1000, turns: 10 }), ev(1, { ev: "main", cost: 500, turns: 5 }),
+    ev(1, { ev: "agent", type: "scout", id: "a", cost: 200, turns: 3 }),
+    ev(1, { ev: "review", mode: "full", model: "opus", id: "r" }), ev(1, { ev: "reviewed", id: "r", cost: 700, turns: 7, must: 1, should: 0, minor: 0 }),
+    ev(1, { ev: "review", mode: "full", model: "opus", id: "old" }), ev(1, { ev: "reviewed", id: "old", tokens: 50000, must: 0, should: 0, minor: 0 }),
+  ])
+  assert.deepEqual(v.costs, [
+    { type: "main", runs: 1, turns: 15, cost: 1500, mean: 1500 },
+    { type: "sdlc:reviewer", runs: 2, turns: 7, cost: 700, mean: 700 },
+    { type: "scout", runs: 1, turns: 3, cost: 200, mean: 200 },
+  ])
+  assert.deepEqual(v.kpi.cost, [2400, null])
+  assert.deepEqual(v.kpi.reviewCost, [700, null])
+  assert.equal(v.review.rounds.find((r) => r.cost === null).turns, null)
+  // only pre-0.7.5 lines: no cost is unknown, not 0
+  const old = view([ev(1, { ev: "review", mode: "full", model: "opus", id: "o" }), ev(1, { ev: "reviewed", id: "o", tokens: 9000, must: 0, should: 0, minor: 0 })])
+  assert.deepEqual(old.costs, [{ type: "sdlc:reviewer", runs: 1, turns: null, cost: null, mean: null }])
+  assert.deepEqual([old.kpi.cost[0], old.kpi.reviewCost[0]], [null, null])
+  const s = aggregate([ev(1, { ev: "main", cost: 1000, turns: 10 }), ev(1, { ev: "agent", type: "scout", cost: 200, turns: 3 })], opts()).sessions.s1
+  assert.deepEqual([s.cost, s.turns], [1200, 13]) // turns over the same runs as cost: main 10 + scout 3
 })
 
 test("aggregate: verdicts answer the four questions with a status", () => {
   const empty = view([ev(1, { ev: "start" })]).verdicts
   assert.deepEqual(empty.map((x) => x.q), ["Are skills used?", "Is review worth its cost?", "Is the plugin in the way?", "Are installed plugins used?"])
   assert.equal(empty[0].status, "none")
-  assert.equal(empty[2].status, "good")
+  assert.equal(empty[2].status, "none") // a start-only session is no session
   const events = [
     ev(1, { ev: "gate", skills: ["a"], agent: "main", session: "x" }), ev(1, { ev: "load", skill: "a", agent: "main", session: "x" }),
     ev(1, { ev: "gate", skills: ["b"], agent: "main", session: "x" }),
-    ev(1, { ev: "review", mode: "full", model: "opus", id: "r1" }), ev(1, { ev: "reviewed", id: "r1", tokens: 3000, must: 1, should: 2, minor: 0 }),
+    ev(1, { ev: "review", mode: "full", model: "opus", id: "r1" }), ev(1, { ev: "reviewed", id: "r1", cost: 3000, turns: 4, must: 1, should: 2, minor: 0 }),
     ev(1, { ev: "error", mode: "check" }),
   ]
   const v = view(events, { installed: ["superpowers"] }).verdicts
-  assert.equal(v[0].status, "warn") // 1 of 2 read = 50%
-  assert.match(v[0].text, /1 of 2 times \(50%\)/)
+  assert.equal(v[0].status, "none") // 2 gates are noise, not a verdict
+  assert.match(v[0].text, /2 gates in 14 days; 10 are needed to judge/)
+  const ten = view(Array.from({ length: 10 }, (_, i) => [ev(1, { ev: "gate", skills: [`k${i}`], agent: "main", session: "x" }), ...(i % 2 ? [] : [ev(1, { ev: "load", skill: `k${i}`, agent: "main", session: "x" })])]).flat()).verdicts
+  assert.equal(ten[0].status, "warn")
+  assert.match(ten[0].text, /5 of 10 times \(50%\)/)
   assert.equal(v[1].status, "good")
-  assert.match(v[1].text, /found 3 must\/should issues \(1,000 reviewer tokens per issue\)/)
+  assert.match(v[1].text, /found 3 must\/should issues \(1,000 eq of reviewer cost per issue\)/)
   assert.equal(v[2].status, "bad") // a hook error
   assert.equal(v[3].status, "warn")
   assert.match(v[3].facts[0], /superpowers/)
 })
 
 test("board: run inside a repo, the page opens on that repo; elsewhere, or for a repo with no data, on all", () => {
-  const home = homeWith([JSON.stringify(ev(1, { ev: "start", v: "0.7.3", repo: "app" })), JSON.stringify(ev(1, { ev: "start", v: "0.7.3", repo: "web", session: "s2" }))])
+  const home = homeWith([...worked(1, { v: "0.7.3", repo: "app" }), ...worked(1, { v: "0.7.3", repo: "web", session: "s2" })].map((e) => JSON.stringify(e)))
   const repo = join(BASE, "app")
   mkdirSync(join(repo, ".git"), { recursive: true })
   mkdirSync(join(repo, "src"), { recursive: true })
   const run = (cwd, ...args) => {
     const out = spawnSync("node", [SCRIPT, "board", ...args], { cwd, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
     assert.equal(out.status, 0, out.stderr)
-    return readFileSync(out.stdout.trim(), "utf8")
+    return readFileSync(out.stdout.split(/\r?\n/)[0], "utf8")
   }
   assert.match(run(join(repo, "src")), /"pick":"app"/)
   assert.match(run(home, "web"), /"pick":"web"/) // named on the command line
@@ -280,4 +381,23 @@ test("board: run inside a repo, the page opens on that repo; elsewhere, or for a
   const empty = join(BASE, "quiet")
   mkdirSync(join(empty, ".git"), { recursive: true })
   assert.match(run(empty), /"pick":null/) // a repo with no events yet is not in the list
+})
+
+test("aggregate: a session that works in two repos names both, busiest first", () => {
+  const d = aggregate([ev(1, { ev: "start", repo: "web" }), ev(1, { ev: "gate", skills: ["x"], agent: "main", repo: "web" }), ev(1, { ev: "deny", kind: "protect", repo: "api" })], opts())
+  assert.equal(d.sessions.s1.repo, "web + api")
+  assert.deepEqual(d.byRepo.api.sessions, ["s1"])
+  const wide = aggregate(["a", "a", "b", "c", "d"].flatMap((repo) => worked(1, { repo })), opts())
+  assert.equal(wide.sessions.s1.repo, "a + b + 2 more") // a session across four repos still fits one summary line
+})
+
+test("aggregate: a repo named all does not replace the all-repos view", () => {
+  const d = aggregate([...worked(1, { repo: "all", session: "a" }), ...worked(1, { repo: "web", session: "b" })], opts())
+  assert.deepEqual(d.repos, ["all", "web"])
+  assert.equal(d.byRepo[""].kpi.sessions[0], 2)
+  assert.equal(d.byRepo.all.kpi.sessions[0], 1)
+})
+
+test("board: the page shows repo names as they are, with no project prefix cut off", () => {
+  assert.doesNotMatch(readFileSync(new URL("./board.html", import.meta.url), "utf8"), /repo\.replace\(/)
 })
