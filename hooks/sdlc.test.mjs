@@ -1500,7 +1500,7 @@ test("doctor: missing skills, dead globs and unknown programs; ignored files and
     rmSync(join(dropped, ".claude/sdlc.json")) // seen once, then sdlc removed: not "ok"
     // Windows: the same folder spelled `c:` and `C:` is one repo
     const other = process.platform === "win32" ? r[0].toLowerCase() + r.slice(1) : r
-    writeFileSync(state, JSON.stringify({ repos: { broken, demo: r, again: other, dropped } }))
+    writeFileSync(state, JSON.stringify({ repos: { broken, demo: r, again: other, dropped, moved: join(BASE, "moved-away") } }))
     const out = execFileSync("node", [SCRIPT, "doctor"], { cwd: BASE, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
     assert.equal(out.match(/skill nowhere/g).length, 1)
     assert.match(out, new RegExp(`${basename(broken)}[^\\n]*sdlc\\.json unreadable`))
@@ -1509,6 +1509,12 @@ test("doctor: missing skills, dead globs and unknown programs; ignored files and
     assert.match(out, new RegExp(`${basename(dropped)}[^\n]*no sdlc\.json`))
     const clean = repo({ skills: [] })
     assert.doesNotMatch(start({ cwd: clean }), /sdlc doctor/)
+    assert.match(out, /moved-away[^\n]*folder not found/)
+    // a `dir/**` glob over a folder that holds only ignored or dot files is not stale
+    const jars = repo({ protect: [{ glob: "jars/**", reason: "built" }] })
+    mkdirSync(join(jars, "jars"), { recursive: true })
+    execFileSync("git", ["init", "-q"], { cwd: jars })
+    assert.doesNotMatch(start({ cwd: jars }) ?? "", /match no file/)
   } finally {
     process.env.SDLC_HOME = old
   }

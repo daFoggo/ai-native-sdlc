@@ -115,11 +115,12 @@ function sessionSummary(id, list, reviewed, dispatched) {
 const HOOK_ONLY = new Set(["ponytail"]) // works through hooks: never loads a skill, so "no load" says nothing about it
 
 /** Skill loads grouped by the plugin in `plugin:skill`; installed plugins with no load are idle. */
-function pluginUse(loads, installed) {
+function pluginUse(loads, installed, repos) {
   const by = new Map()
   for (const e of loads) {
     const name = String(e.skill).includes(":") ? String(e.skill).split(":")[0] : null
-    if (!name) continue
+    // `folder:skill` is also how a host names a skill kept inside a repo or one of its folders: no plugin there
+    if (!name || (!installed.includes(name) && (name.includes("/") || repos.includes(name)))) continue
     const row = by.get(name) ?? { name, loads: 0, skills: new Set(), last: e.t }
     row.loads++
     row.skills.add(bareSkill(e.skill))
@@ -173,8 +174,11 @@ function verdicts(v, { evs, rows }) {
   return [{ q: "Are skills used?", tab: "skills", ...skills }, { q: "Is review worth its cost?", tab: "review", ...review }, { q: "Is the plugin in the way?", tab: "review", ...way }, { q: "Are installed plugins used?", tab: "skills", ...plugins }]
 }
 
+// Newest by number, not by last start: an old window still open must not move it.
+const newestOf = (versions) => versions.map((x) => x.v).sort((a, b) => a.localeCompare(b, "en", { numeric: true })).at(-1) ?? null
+
 /** The page's data for one slice of events (all repos, or one). */
-function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched, installed, versions }) {
+function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched, installed, versions, repos }) {
   const split = now - 7 * DAY
   const weeks = [evs.filter((e) => e.ms_t > split), evs.filter((e) => e.ms_t <= split)]
   const known = (i, value) => (i && !lastKnown ? null : value)
@@ -229,9 +233,9 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
   }
   // Which plugin version each kind of issue happened on, so a later update can be judged: "now" counts it on the current version.
   const vAt = (e) => ([...versions].reverse().find((x) => Date.parse(x.from) <= e.ms_t) ?? versions[0] ?? {}).v ?? null
-  const cur = versions.at(-1)?.v ?? null
+  const cur = newestOf(versions)
   const kind = (list) => ({ n: list.length, now: list.filter((e) => vAt(e) === cur).length, last: list.at(-1)?.t ?? null, lastV: list.length ? vAt(list.at(-1)) : null })
-  friction.release = { current: cur, from: versions.at(-1)?.from ?? null, versions, kinds: { errors: kind(of(evs, "error")), deny: kind(of(evs, "deny")), blocks: kind(of(evs, "verify").filter((e) => e.blocked === true)) } }
+  friction.release = { current: cur, from: versions.find((x) => x.v === cur)?.from ?? null, versions, kinds: { errors: kind(of(evs, "error")), deny: kind(of(evs, "deny")), blocks: kind(of(evs, "verify").filter((e) => e.blocked === true)) } }
 
   const bySession = new Map()
   for (const e of evs) bySession.set(e.session, [...(bySession.get(e.session) ?? []), e])
@@ -253,7 +257,7 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
   const mine = repo === ALL ? missing : missing.filter((m) => m.where.some((w) => w === "user map" || w === `repo ${repo}`))
   const loadCount = Object.fromEntries(count(of(evs, "load"), (e) => bareSkill(e.skill)))
   const v = { kpi, costs: costsOf(evs), skills, loads: loadCount, missing: mine, fresh, review: { summary, rounds: rows.slice(0, cap.rounds).map(({ session, ...r }) => r) }, friction, sessions, daily }
-  v.plugins = pluginUse(of(evs, "load"), installed)
+  v.plugins = pluginUse(of(evs, "load"), installed, repos)
   v.verdicts = verdicts(v, { evs, rows })
   const sug = suggest(v, { evs, rows, bySession })
   v.suggestions = sug.text
@@ -276,7 +280,8 @@ function suggest(v, { evs, rows, bySession }) {
   const checks = of(evs, "check")
   const p90 = quantile(checks.map((e) => e.ms).filter((x) => typeof x === "number"), 0.9)
   const pending = checks.filter((e) => e.result === "pending").length
-  if ((checks.length >= 5 && p90 > 10) || pending >= 3) put("review", `After-edit check p90 is ${p90} s (${pending} pending): make it faster or move it to verify.`)
+  if ((checks.length >= 5 || pending >= 3) && p90 > 10) put("review", `After-edit check p90 is ${p90} s (${pending} pending): make it faster or move it to verify.`)
+  else if (pending >= 3) put("review", `${pending} after-edit checks were left pending (timed out or out of budget): find the slow one or move it to verify.`)
   for (const [kind, [w0, w1]] of Object.entries(v.friction.deny)) if (w0 >= 5 && w0 > (w1 ?? 0)) put("review", `${kind} refused ${times(w0)} (last week ${w1 ?? "—"}): review that rule.`)
   const scoped = (model) => rows.filter((r) => r.mode === "scoped" && r.model === model)
   const [son, opu] = [scoped("sonnet"), scoped("opus")]
@@ -305,12 +310,17 @@ export function aggregate(events, { now = Date.now(), missing = [], fresh = [], 
   const reviewed = new Map(of(all, "reviewed").filter((e) => e.id).map((e) => [e.id, e]))
   const versions = []
   for (const e of all) if (e.ev === "start" && e.v && versions.at(-1)?.v !== String(e.v)) versions.push({ v: String(e.v), from: e.t })
+  // A hook error from before the newest version first started is taken as fixed and not shown; it comes back if that
+  // version hits it.
+  const newest = newestOf(versions)
+  const updated = versions.some((x) => x.v !== newest) ? Date.parse(versions.find((x) => x.v === newest).from) : 0
+  const live = all.filter((e) => !(e.ev === "error" && e.ms_t < updated))
   // A session with nothing but start lines (a window opened and closed, a host probing) is no work session.
-  const worked = new Set(all.filter((e) => e.ev !== "start").map((e) => e.session))
-  const evs = all.filter((e) => worked.has(e.session))
+  const worked = new Set(live.filter((e) => e.ev !== "start").map((e) => e.session))
+  const evs = live.filter((e) => worked.has(e.session))
   const repos = [...count(evs.filter((e) => typeof e.repo === "string" && e.repo), (e) => e.repo).entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0])).map(([r]) => r)
   const dispatched = new Set(timed.filter((e) => e.ev === "review" && e.id).map((e) => e.id))
-  const ctx = { now, lastKnown, missing, fresh, reviewed, dispatched, installed, versions }
+  const ctx = { now, lastKnown, missing, fresh, reviewed, dispatched, installed, versions, repos }
   const byRepo = { [ALL]: view(evs, { ...ctx, repo: ALL }) }
   for (const r of repos) byRepo[r] = view(evs.filter((e) => e.repo === r), { ...ctx, repo: r })
   // A session is shown whole whichever repo filter lists it; each is stored once.

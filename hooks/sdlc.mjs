@@ -1151,7 +1151,9 @@ function driftProblems(root, c) {
   }
   const list = (x) => (Array.isArray(x) ? x : [])
   const globs = unique([...skillMap(c), ...list(c.check), ...list(c.protect)].flatMap((x) => x?.glob ?? []).concat(c.riskyPaths ?? []))
-  const dead = globs.filter((g) => typeof g === "string" && !files.some((file) => matchesGlob(file, g)) && !gitIgnored(root, join(root, g)))
+  // `dir/**` over a folder that exists is live even when all it holds is ignored or dot files (built jars, a .gitkeep)
+  const folder = (g) => g.endsWith("/**") && existsSync(join(root, g.slice(0, -3)))
+  const dead = globs.filter((g) => typeof g === "string" && !files.some((file) => matchesGlob(file, g)) && !folder(g) && !gitIgnored(root, join(root, g)))
   if (dead.length) out.push(`globs that match no file: ${dead.join(", ")}`)
   return out
 }
@@ -1167,9 +1169,10 @@ function missingPrograms(root, c) {
 export function doctor(cwd = process.cwd()) {
   const seen = loadState().repos
   const all = [...Object.values(seen && typeof seen === "object" ? seen : {}), ...rootsFor(cwd)].map((r) => resolve(r))
-  const roots = [...new Map(all.map((r) => [repoKey(r), r])).values()].filter(existsSync)
+  const roots = [...new Map(all.map((r) => [repoKey(r), r])).values()]
   if (!roots.length) return "No repo with an sdlc.json seen yet."
   return roots.map((r) => {
+    if (!existsSync(r)) return `${basename(r)} (${r}): folder not found (moved or deleted)`
     if (!configDir(r)) return `${basename(r)} (${r}): no sdlc.json (not guarded any more)`
     try {
       const c = loadConfig(r)

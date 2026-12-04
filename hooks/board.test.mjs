@@ -107,6 +107,8 @@ test("aggregate: suggestions follow the thresholds, worst first, at most five", 
   assert.equal(s[2], "never-used was gated 3 times and never loaded: trim it from the map or narrow its glob.")
   assert.equal(s[3], "2 sessions ended with verify failing.")
   assert.match(s[4], /^After-edit check p90 is 15(\.0)? s \(3 pending\)/)
+  const quick = view([1, 2, 3].map((i) => ev(1, { ev: "check", result: "pending", ms: 300, session: `q${i}` }))).suggestions
+  assert.match(quick[0], /^3 after-edit checks were left pending \(timed out or out of budget\)/) // a fast p90 is not the complaint
   const quiet = view([ev(1, { ev: "review", mode: "scoped", model: "sonnet", lines: 10 })]).suggestions
   assert.deepEqual(quiet, ["Scoped rounds so far: sonnet 1, opus 0; 5 of each before moving the 60-line limit."])
   const rising = view([ev(13, { ev: "start", session: "first" }), ...[1, 2, 3, 4, 5].map((i) => ev(1, { ev: "deny", kind: "denyBash", session: `d${i}` })), ev(10, { ev: "deny", kind: "denyBash" })]).suggestions
@@ -313,6 +315,8 @@ test("aggregate: plugin use counts plugin:skill loads and flags installed plugin
   assert.deepEqual(used.map((p) => [p.name, p.loads, p.installed]), [["modern-web-guidance", 2, true], ["anthropic-skills", 1, false]])
   assert.deepEqual(idle, ["superpowers"])
   assert.deepEqual(hooks, ["ponytail"]) // works through hooks: apart from the idle ones
+  const scoped = view([ev(1, { ev: "load", skill: "my-api:deploy", repo: "my-api" }), ev(1, { ev: "load", skill: "apps/web:deploy" })]).plugins
+  assert.deepEqual(scoped.used, []) // a folder's own skill, not a plugin
 })
 
 test("aggregate: loads count by bare skill name", () => {
@@ -503,6 +507,17 @@ test("aggregate: rounds and the per-type mean carry dollars when the line has th
   assert.equal(v.review.summary[0].usd, 0.022)
 })
 
+test("aggregate: old errors go at the first start of the newest version; a session left with only its start goes too", () => {
+  const d = aggregate([
+    ev(9, { ev: "start", v: "0.7.9", session: "old" }), ev(9, { ev: "error", mode: "guard", session: "old" }),
+    ev(6, { ev: "start", v: "0.7.10" }), ev(5, { ev: "error", mode: "check" }),
+    ev(2, { ev: "start", v: "0.7.10" }), ev(1, { ev: "start", v: "0.7.9" }), // an old window still open
+  ], opts())
+  assert.equal(d.byRepo[""].friction.release.kinds.errors.n, 1) // the newest version's own error stays
+  assert.equal(d.sessions.old, undefined)
+  assert.equal(d.byRepo[""].friction.release.current, "0.7.10") // not the old window that started in between
+})
+
 test("aggregate: each issue is tied to the plugin version it happened on, with what has happened since the update", () => {
   const d = aggregate([
     ev(6, { ev: "start", v: "0.7.5" }), ev(6, { ev: "error", mode: "guard" }), ev(5, { ev: "error", mode: "guard" }), ev(5, { ev: "deny", kind: "skill" }),
@@ -510,7 +525,9 @@ test("aggregate: each issue is tied to the plugin version it happened on, with w
   ], opts())
   const r = d.byRepo[""].friction.release
   assert.equal(r.current, "0.7.6")
-  assert.deepEqual(r.kinds.errors, { n: 2, now: 0, last: at(5), lastV: "0.7.5" }) // fixed by 0.7.6: none since
+  assert.deepEqual(r.kinds.errors, { n: 0, now: 0, last: null, lastV: null }) // none since 0.7.6: taken as fixed, not shown
+  assert.deepEqual(d.byRepo[""].kpi.errors[0], 0)
+  assert.ok(!d.byRepo[""].suggestions.some((s) => /hook failed/.test(s)))
   assert.deepEqual(r.kinds.deny, { n: 2, now: 1, last: at(1), lastV: "0.7.6" }) // still happening on the current version
   assert.deepEqual(r.kinds.blocks, { n: 1, now: 1, last: at(1), lastV: "0.7.6" })
   assert.deepEqual(d.byRepo[""].friction.release.versions.map((x) => x.v), ["0.7.5", "0.7.6"])

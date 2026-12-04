@@ -121,7 +121,7 @@ On Claude Code, `/sdlc:board [repo]` builds the board and opens it. Everything e
 | `trace [--all \| <session>]` | Prints the skills gated and loaded in the latest session, a named one, or the last five. |
 | `suggest <file...>` | Prints the skills mapped to these files. |
 | `skills` | Lists installed skills that no stack map names. |
-| `doctor` | Checks every repo the plugin has seen for a stale `sdlc.json`: mapped skills that are not installed, globs that match no file, programs in `verify` and `check` that are not found, and the config problems session start reports. Changes nothing. Claude Code: `/sdlc:doctor`. Session start also runs the skill and glob checks, once per repo after the plugin version changes. |
+| `doctor` | Checks every repo the plugin has seen for a stale `sdlc.json`: mapped skills that are not installed, globs that match no file, programs in `verify` and `check` that are not found, and the config problems session start reports. A repo whose folder is gone is listed as not found. Changes nothing. Claude Code: `/sdlc:doctor`. Session start also runs the skill and glob checks, once per repo after the plugin version changes. |
 | `fix on \| off` | Turns fix mode on or off for the repo: test files become read-only, so a bug is fixed in the code, not in its test. |
 
 The `sdlc` skill also ships two scripts. [review-package.mjs](skills/sdlc/scripts/review-package.mjs) writes the
@@ -144,6 +144,9 @@ The Overview tab leads with a verdict chip per question, three tiles with a 14-d
 chart of the last 14 days (cost, review rounds, refusals, sessions); the other tabs hold the detail. Charts use
 [uPlot](https://github.com/leeoniya/uPlot) 1.6.32 (MIT), vendored in `hooks/vendor/` and inlined, so the page stays one
 file.
+
+A hook error from before the last plugin update in the window is taken as fixed and not shown. It shows again if the
+new version hits it.
 
 It covers every repo on the machine, with a repo filter. It makes no network request and runs nothing in the
 background, so run it again for fresh numbers. It suggests changes but never changes a file.
