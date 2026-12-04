@@ -53,8 +53,9 @@ breached metric: write `intent.md` with `Source:` naming it and the evidence, th
 
 Select specialist skills by the task and relevant project rules. Once paths are known, load the skills the
 repo's `skills` mappings name for them (`node <plugin-root>/hooks/sdlc.mjs suggest <path> [...]` lists them)
-before the first edit; the guard refuses that edit once otherwise. When the Skill tool does not list a repo
-skill, Read the `SKILL.md` path the refusal gives: it is the same skill. A repo without a `skills` list is routed by its stack
+before the first edit; the guard refuses that edit once otherwise, and the refusal carries their text and the rule
+cards. A skill shown whole there, or by the prompt hook, is loaded: apply it. One marked `cut` or only named must
+be read (Skill tool, or the `SKILL.md` path given). A repo without a `skills` list is routed by its stack
 (`hooks/stacks.json`); the session-start line names those skills. `node <plugin-root>/hooks/sdlc.mjs trace` shows which
 skills were gated and which were loaded. Revisit the choice if scope changes.
 

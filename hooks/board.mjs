@@ -28,6 +28,9 @@ const times = (n) => (n === 1 ? "once" : `${n} times`)
 const minute = (t) => String(t).slice(0, 16) // ISO to the minute: enough for a session list, half the bytes
 const modelName = (m) => String(m ?? "?").match(/sonnet|opus|haiku|fable/)?.[0] ?? String(m ?? "?")
 
+/** Explicit loads plus skills the hook delivered whole: both put the text in that agent's context. */
+const inContext = (evs) => [...of(evs, "load"), ...of(evs, "deliver").flatMap((e) => (Array.isArray(e.skills) ? e.skills : []).map((skill) => ({ ...e, skill })))]
+
 /** Gate keys (session|agent|bare skill) -> skill, and the keys the same agent loaded. */
 function follow(gates, loads) {
   const loaded = new Set(loads.map((e) => `${e.session}|${e.agent ?? "main"}|${bareSkill(e.skill)}`))
@@ -88,7 +91,7 @@ function costsOf(evs) {
 }
 
 function sessionSummary(id, list, reviewed, dispatched) {
-  const f = follow(of(list, "gate"), of(list, "load"))
+  const f = follow(of(list, "gate"), inContext(list))
   const gated = [...new Set(f.gated.values())]
   const followedSkills = new Set([...f.gated].filter(([k]) => f.loaded.has(k)).map(([, s]) => s))
   const loaded = [...new Set(of(list, "load").map((e) => bareSkill(e.skill)))]
@@ -182,10 +185,9 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
   const split = now - 7 * DAY
   const weeks = [evs.filter((e) => e.ms_t > split), evs.filter((e) => e.ms_t <= split)]
   const known = (i, value) => (i && !lastKnown ? null : value)
-  const loads = of(evs, "load")
 
   const kpiOf = (w) => {
-    const { gated, loaded } = follow(of(w, "gate"), loads)
+    const { gated, loaded } = follow(of(w, "gate"), inContext(evs))
     const followed = [...gated.keys()].filter((k) => loaded.has(k)).length
     const rounds = roundsOf(w, reviewed, dispatched)
     return {
@@ -203,7 +205,7 @@ function view(evs, { now, lastKnown, missing, fresh, repo, reviewed, dispatched,
   const [k0, k1] = weeks.map(kpiOf)
   const kpi = Object.fromEntries(Object.keys(k0).map((k) => [k, [k0[k], known(1, k1[k])]]))
 
-  const { gated, loaded } = follow(of(evs, "gate"), loads)
+  const { gated, loaded } = follow(of(evs, "gate"), inContext(evs))
   const bySkill = new Map()
   for (const [key, skill] of gated) {
     const row = bySkill.get(skill) ?? { skill, gated: 0, loaded: 0, never: 0 }
@@ -429,7 +431,7 @@ export function summaryText(data) {
   const k = v.kpi
   const n = k.sessions[0]
   return [
-    `${data.pick ?? "all repos"}, last 14 days. ${n} session${n === 1 ? "" : "s"} this week, cost ${eq(k.cost[0])} (reviewer ${eq(k.reviewCost[0])}), ${k.reviews[0]} review round${k.reviews[0] === 1 ? "" : "s"}, skills gated then loaded ${k.gatedPct[0] === null ? "—" : `${k.gatedPct[0]}%`}.`,
+    `${data.pick ?? "all repos"}, last 14 days. ${n} session${n === 1 ? "" : "s"} this week, cost ${eq(k.cost[0])} (reviewer ${eq(k.reviewCost[0])}), ${k.reviews[0]} review round${k.reviews[0] === 1 ? "" : "s"}, gated skills put in context ${k.gatedPct[0] === null ? "—" : `${k.gatedPct[0]}%`}.`,
     v.costs.some((c) => c.cost !== null) ? `Cost by agent: ${v.costs.filter((c) => c.cost !== null).map((c) => `${c.type} ${eq(c.cost)} in ${c.turns} turns`).join("; ")}.` : "Cost by agent: none recorded yet (written at Stop from 0.7.5, Claude Code transcripts only).",
     ...v.verdicts.map((x) => `[${WORD[x.status]}] ${x.q} ${x.text}${x.facts?.length ? ` (${x.facts.join("; ")})` : ""}`),
     ...v.suggestions.map((s, i) => `Fix ${i + 1}: ${s}`),

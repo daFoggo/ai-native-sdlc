@@ -1,0 +1,4 @@
+[
+  { "when": "\\b(bugs?|crash(es|ed|ing)?|traceback|stack ?trace|(build|tests?|ci|deploy) (is |are )?(fails?|failed|failing|broken)|(is|are) broken|regression)\\b|(?<!\\p{L})(lỗi|bị hỏng)(?!\\p{L})", "skills": ["@debug"], "repo": true },
+  { "when": "\\b(diagrams?|mermaid|flowchart)\\b|(?<!\\p{L})sơ đồ(?!\\p{L})", "skills": ["diagram-design"] }
+]

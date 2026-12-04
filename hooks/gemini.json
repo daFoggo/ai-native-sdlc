@@ -11,6 +11,17 @@
         ]
       }
     ],
+    "BeforeAgent": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ~/.gemini/extensions/sdlc/hooks/sdlc.mjs prompt gemini",
+            "timeout": 10000
+          }
+        ]
+      }
+    ],
     "BeforeTool": [
       {
         "matcher": "write_file|replace|run_shell_command",

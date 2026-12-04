@@ -352,7 +352,7 @@ function render(key) {
       table("Per agent type", [NAME("agent"), N("runs"), N("API calls"), N("cost ($)"), N("cost (eq)"), N("eq per run")], v.costs.map((c) => [c.type, num(c.runs), num(c.turns), usd(c.usd), num(c.cost), num(c.mean)]), ""),
       h("p", { class: "muted" }, "eq: tokens weighted by price against plain input (cache read 0.1, cache write 1.25 or 2, output 5). Main is the session itself. Only Claude Code writes the transcripts this comes from."))))
 
-  const rows = [["sessions", k.sessions], ["skills read after a nudge", k.gatedPct, "up", "%"], ["reviewer cost (eq)", k.reviewCost], ["verify blocked Stop", k.blocks, "down"], ["hook errors", k.errors, "down"]]
+  const rows = [["sessions", k.sessions], ["gated skills put in context", k.gatedPct, "up", "%"], ["reviewer cost (eq)", k.reviewCost], ["verify blocked Stop", k.blocks, "down"], ["hook errors", k.errors, "down"]]
   put("kpi", ...rows.map(([label, [now, last], better, unit]) => h("div", null, h("dt", null, label), h("dd", { class: better === "down" && now > 0 && label === "hook errors" ? "bad" : null }, now == null ? dash : short(now) + (unit || ""), " ", change(now, last, better, unit)))))
 
   // Skills: did the agent read what it was told to.

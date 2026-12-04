@@ -105,6 +105,15 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [ ] Friction items still open in `docs/work/2026-11-23-skill-routing/friction.md` (see its Status): 7, 9, 12.
 - [ ] A killed `npm test` process skips `test-tmp.mjs`'s exit handler and leaves its temp folder (low).
 
+## Debt from skill delivery (0.8.0, docs/work/2026-12-04-skill-delivery)
+
+- [ ] Antigravity has no prompt routing (`PreInvocation` `lastUserInput` is unverified at runtime).
+- [ ] Codex: `spawn_agent` is not treated like `Agent`; Antigravity and Gemini skill Reads are not recognised, so a
+      loaded skill can be delivered a second time.
+- [ ] Routes are regexes. Add a ranker only if the trace shows requests that needed a skill and matched none.
+- [ ] Session start still only names the skill library; nothing delivers a library skill that no map or route names.
+- [ ] Following is measured by `evals/manual/skill-canary.sh`, not at runtime; run it on Codex and Antigravity.
+
 ## Rollout
 
 - [ ] Onboard wattprint-text2sql-mcp, then wattprint-backend once its developer agrees, with `sdlc-init`.

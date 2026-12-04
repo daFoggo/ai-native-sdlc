@@ -1538,3 +1538,156 @@ test("usageCost: dollars at list price per model, 0.05 cache read on opus 5.5, t
   assert.equal(usageCost([at("claude-opus-4-20250514", "i", { input_tokens: 1_000_000, output_tokens: 0 })]).usd, 15)
   assert.equal(usageCost([at("claude-opus-4-8", "j", { input_tokens: 1_000_000, output_tokens: 0 })]).usd, 5)
 })
+
+// ---- delivery: skill text reaches context, not only its name ----------------------------------
+
+const BODY = "RULE-CANARY: always do the thing."
+function withSkill(r, name = "bar", body = BODY, head = "---\nname: x\ndescription: HIDDEN-FRONT\n---\n") {
+  mkdirSync(join(r.root, ".agents/skills", name), { recursive: true })
+  writeFileSync(join(r.root, ".agents/skills", name, "SKILL.md"), head + body)
+}
+const hookRun = (mode, input, host) => spawnSync("node", [SCRIPT, mode, ...(host ? [host] : [])], { input: JSON.stringify(input), encoding: "utf8" }).stdout
+
+test("delivery: the refusal carries the skill body without its frontmatter", () => {
+  const r = routed()
+  withSkill(r, "bar", BODY.replaceAll("\n", "\r\n"), "---\r\nname: x\r\ndescription: HIDDEN-FRONT\r\n---\r\n")
+  const why = reason(r.edit("app/db/x.sql"))
+  assert.match(why, /RULE-CANARY/)
+  assert.doesNotMatch(why, /HIDDEN-FRONT/)
+  assert.equal(r.edit("app/db/x.sql"), null)
+})
+
+test("delivery: a huge skill is cut inside the budget and a second skill still arrives", () => {
+  const r = routed({ skills: [{ glob: "app/**", skill: "big" }, { glob: "app/**", skill: "small" }] })
+  withSkill(r, "big", "x".repeat(40_000))
+  withSkill(r, "small")
+  const why = reason(r.edit("app/a.ts"))
+  assert.ok(why.length <= 9_800, String(why.length))
+  assert.match(why, /cut: Read [^\n]*big[^\n]*SKILL\.md/)
+  assert.match(why, /RULE-CANARY/)
+})
+
+test("delivery: a file without frontmatter is named, not injected", () => {
+  const r = routed()
+  withSkill(r, "bar", BODY, "")
+  const why = reason(r.edit("app/db/x.sql"))
+  assert.doesNotMatch(why, /RULE-CANARY/)
+  assert.match(why, /SKILL\.md/)
+  assert.doesNotMatch(why, /text below/)
+})
+
+test("delivery: after-write advice carries the body once; suggest stays names only", () => {
+  const r = routed()
+  withSkill(r)
+  assert.doesNotMatch(execFileSync("node", [SCRIPT, "suggest", "app/db/s.sql"], { cwd: r.root, encoding: "utf8" }), /RULE-CANARY/)
+  assert.match(r.advice("app/db/x.sql"), /RULE-CANARY/)
+  assert.equal(r.advice("app/db/x.sql"), null)
+})
+
+test("delivery: rule cards arrive before the write where the host loads none itself", () => {
+  const cards = (dir) => {
+    const r = routed({ skills: [] })
+    mkdirSync(join(r.root, dir, "rules"), { recursive: true })
+    writeFileSync(join(r.root, dir, "rules/ui.md"), "---\npaths:\n  - app/**\n---\nCARD-CANARY")
+    const input = { ...edit(r.root, "app/a.ts"), session_id: `cards-${Math.random()}` }
+    return { claude: () => guard(input), other: () => guard(input, { nativeRules: false }) }
+  }
+  const a = cards(".claude")
+  assert.equal(a.claude(), null) // Claude loads .claude/rules itself
+  assert.match(a.other().reason, /CARD-CANARY/)
+  assert.equal(a.other(), null)
+  assert.match(cards(".agents").claude().reason, /CARD-CANARY/)
+})
+
+test("delivery: after a compaction the skill is delivered again", () => {
+  const r = routed()
+  withSkill(r)
+  const session = `compact-${process.pid}-${Date.now()}`
+  const input = { ...edit(r.root, "app/db/x.sql"), session_id: session }
+  assert.match(guard(input).reason, /RULE-CANARY/)
+  assert.equal(guard(input), null)
+  start({ cwd: r.root, session_id: session, source: "compact" })
+  assert.match(guard(input).reason, /RULE-CANARY/)
+})
+
+test("prompt routing: a bug request gets the debug skill once; others stay silent", () => {
+  const r = routed({ providers: { debug: "dbg" }, routes: [{ when: "(", skills: ["dbg"] }, { when: "\\bzebra\\b", skills: ["zoo", 3] }, { skills: "no" }] })
+  withSkill(r, "dbg")
+  withSkill(r, "zoo", "ZOO-CANARY")
+  const session = `prompt-${process.pid}-${Date.now()}`
+  const ask = (text, extra) => hookRun("prompt", { prompt: text, cwd: r.root, session_id: session, ...extra })
+  assert.equal(ask("add a debugging panel"), "")
+  const out = JSON.parse(ask("there is a bug in checkout")).hookSpecificOutput
+  assert.equal(out.hookEventName, "UserPromptSubmit")
+  assert.match(out.additionalContext, /RULE-CANARY/)
+  assert.equal(ask("the bug is still there"), "")
+  assert.match(ask("sửa lỗi này giúp mình", { session_id: `${session}-vi` }), /RULE-CANARY/)
+  assert.match(ask("feed the zebra"), /ZOO-CANARY/)
+  assert.equal(JSON.parse(hookRun("prompt", { prompt: "a bug", cwd: r.root, session_id: `${session}-g` }, "gemini")).hookSpecificOutput.hookEventName, "BeforeAgent")
+  const off = routed({ providers: { debug: "dbg" }, routes: false })
+  withSkill(off, "dbg")
+  assert.equal(hookRun("prompt", { prompt: "a bug", cwd: off.root, session_id: `${session}-off` }), "")
+})
+
+test("delivery: the trace records it and does not report a delivered skill as never loaded", () => {
+  const r = routed()
+  withSkill(r)
+  const session = `traced-${process.pid}-${Date.now()}`
+  guard({ ...edit(r.root, "app/db/x.sql"), session_id: session })
+  const report = traceReport({ session })
+  assert.match(report, /delivered: bar \(gate\)/)
+  assert.match(report, /not loaded: none/)
+})
+
+test("delivery: a subagent gets its own copy of a rule card", () => {
+  const r = routed({ skills: [] })
+  mkdirSync(join(r.root, ".agents/rules"), { recursive: true })
+  writeFileSync(join(r.root, ".agents/rules/ui.md"), "---\npaths:\n  - app/**\n---\nCARD-CANARY")
+  const session = `agents-${process.pid}-${Date.now()}`
+  const input = (extra) => ({ ...edit(r.root, "app/a.ts"), session_id: session, ...extra })
+  assert.match(guard(input()).reason, /CARD-CANARY/)
+  assert.match(guard(input({ agent_id: "a1" })).reason, /CARD-CANARY/)
+  assert.equal(guard(input({ agent_id: "a1" })), null)
+})
+
+test("delivery: a Read from before a compaction no longer counts as loaded", () => {
+  const r = routed()
+  withSkill(r)
+  const transcript = join(r.root, "t.jsonl")
+  writeFileSync(transcript, `${JSON.stringify({ message: { content: [{ type: "tool_use", name: "Read", input: { file_path: join(r.root, ".agents/skills/bar/SKILL.md") } }] } })}\n`)
+  const input = (session_id) => ({ ...edit(r.root, "app/db/x.sql"), session_id, transcript_path: transcript })
+  const session = `reread-${process.pid}-${Date.now()}`
+  assert.equal(guard(input(`${session}-before`)), null) // the Read counts
+  start({ cwd: r.root, session_id: session, source: "compact", transcript_path: transcript })
+  assert.match(guard(input(session)).reason, /RULE-CANARY/)
+})
+
+test("prompt routing: a skill over the per-request cap is delivered by a later request; TDD wording stays silent", () => {
+  const r = routed({ providers: { debug: "dbg" }, routes: [{ when: "\\bfour\\b",skills: ["s1", "s2", "s3", "s4"] }] })
+  for (const s of ["dbg", "s1", "s2", "s3", "s4"]) withSkill(r, s, `CANARY-${s}`)
+  const session = `cap-${process.pid}-${Date.now()}`
+  const ask = (text) => hookRun("prompt", { prompt: text, cwd: r.root, session_id: session })
+  assert.doesNotMatch(ask("four please"), /CANARY-s4/)
+  assert.match(ask("four again"), /CANARY-s4/)
+  assert.equal(ask("write a failing test for the parser"), "")
+  assert.match(ask("the build fails"), /CANARY-dbg/)
+  assert.match(hookRun("prompt", { prompt: "the unit tests fail on main", cwd: r.root, session_id: `${session}-2` }), /CANARY-dbg/)
+})
+
+test("doctor: a repo where node cannot start is reported", () => {
+  const bin = mkdtempSync(join(BASE, "nonode-"))
+  writeFileSync(join(bin, "node"), "#!/bin/sh\nexit 1\n", { mode: 0o755 })
+  const r = routed({ pathPrepend: [bin] })
+  assert.match(execFileSync("node", [SCRIPT, "doctor"], { cwd: r.root, encoding: "utf8" }), /node does not start/)
+})
+
+test("delivery: Claude's refusal carries a long skill whole; its context channels and other hosts stay small", () => {
+  const long = `${"x\n".repeat(12_000)}END-CANARY`
+  const make = () => {
+    const r = routed()
+    withSkill(r, "bar", long)
+    return { ...edit(r.root, "app/db/x.sql"), session_id: `long-${Math.random()}` }
+  }
+  assert.match(JSON.parse(hookRun("guard", make())).hookSpecificOutput.permissionDecisionReason, /END-CANARY/)
+  assert.doesNotMatch(JSON.parse(hookRun("guard", make(), "gemini")).reason, /END-CANARY/)
+})

@@ -19,7 +19,8 @@ default), skill routing by stack in repos with no `skills` list, and a gate on s
 | When | What the plugin does |
 |---|---|
 | Session start | Tells the agent the repo follows the `sdlc` skill, and names the artifacts folder, the debt file and the skills for each stage. It reports problems in `sdlc.json`. In a repo without one, it names the skills for the detected stack and offers `sdlc-init` once. |
-| Before an edit or a shell command | Refuses edits to `protect` paths, secrets written into a tracked file, test edits while fix mode is on, and shell commands that match `denyBash`. It asks you before an edit or command that matches `approve`. It refuses the first edit of a file once if the agent has not loaded a skill mapped to that file. It refuses `superpowers:subagent-driven-development` unless a lane L `plan.md` was written in the last 24 hours, or `providers.build` names it. |
+| On your request | Matches it against routes (shipped: a bug brings the `debug` stage skill, a diagram brings `diagram-design`; add your own with `routes`) and puts the matching skills' text into context, in order, once. Claude Code, Codex, Gemini CLI. |
+| Before an edit or a shell command | Refuses edits to `protect` paths, secrets written into a tracked file, test edits while fix mode is on, and shell commands that match `denyBash`. It asks you before an edit or command that matches `approve`. It refuses the first edit of a file once if the agent has not loaded a skill mapped to that file; the refusal carries the skill's text (up to 40,000 characters in a Claude Code refusal, 9,000 elsewhere) and the rule cards the host would not load before the write. It refuses `superpowers:subagent-driven-development` unless a lane L `plan.md` was written in the last 24 hours, or `providers.build` names it. |
 | After an edit | Runs the `check` commands that match the edited file. It is silent when they pass and hands the output back when they fail. |
 | After a shell command, subagent or MCP tool | Runs the same checks on the files the tool changed, so a `sed` or a subagent cannot skip them. |
 | When the agent stops | Runs `verify` in each repo the session changed. If it fails, the agent cannot stop and must fix it, at most three times per user turn and repo. After that it only warns. On a host that does not say when a turn starts, the three count for the whole session. A tree that has not changed since the last green run, or that changed only docs, is not run again. |
@@ -88,6 +89,7 @@ machine-only overrides: its lists are appended and its other values replace the 
 | `riskyPaths` | globs | Changes that need lane L. A scoped review that touches one runs on Opus. |
 | `skills` | `[{glob, skill, label?}]` | Skills the agent must load before it edits a matching file. `glob` is a string or a list. `label` names the work in a few English words for the board. A non-empty list replaces stack routing. |
 | `stacks` | `false` | Turns off stack routing when there is no `skills` list. |
+| `routes` | `[{when, skills, repo?}]` or `false` | Skills delivered when your request matches `when` (a case-insensitive regex), in reading order, at most 3. `@debug` and other `@role` names resolve through `providers`. `false` turns off all routes, shipped ones too. |
 | `secrets` | `false` | Turns off the secret scan. |
 | `providers` | object | The skill for each role: `intent`, `spec`, `plan`, `build`, `style`, `review`, `debug`, `ui-new`. The defaults are in the [sdlc skill](skills/sdlc/SKILL.md). |
 | `models` | object | A model (`opus`, `sonnet`, `haiku`, `fable`) per subagent type. A `sdlc:reviewer` entry replaces the round-based choice. |
@@ -118,10 +120,10 @@ On Claude Code, `/sdlc:board [repo]` builds the board and opens it. Everything e
 | Mode | What it does |
 |---|---|
 | `board [repo] [--open]` | Writes `~/.sdlc/board.html` and prints its path. The page opens on `repo`, else on the repo of the current folder, else on all repos. `--open` opens it in your browser. |
-| `trace [--all \| <session>]` | Prints the skills gated and loaded in the latest session, a named one, or the last five. |
+| `trace [--all \| <session>]` | Prints the skills gated, loaded and delivered in the latest session, a named one, or the last five. |
 | `suggest <file...>` | Prints the skills mapped to these files. |
 | `skills` | Lists installed skills that no stack map names. |
-| `doctor` | Checks every repo the plugin has seen for a stale `sdlc.json`: mapped skills that are not installed, globs that match no file, programs in `verify` and `check` that are not found, and the config problems session start reports. A repo whose folder is gone is listed as not found. Changes nothing. Claude Code: `/sdlc:doctor`. Session start also runs the skill and glob checks, once per repo after the plugin version changes. |
+| `doctor` | Checks every repo the plugin has seen for a stale `sdlc.json` and hooks that cannot run: a `node` that does not start there, mapped skills that are not installed, globs that match no file, programs in `verify` and `check` that are not found, and the config problems session start reports. A repo whose folder is gone is listed as not found. Changes nothing. Claude Code: `/sdlc:doctor`. Session start also runs the skill and glob checks, once per repo after the plugin version changes. |
 | `fix on \| off` | Turns fix mode on or off for the repo: test files become read-only, so a bug is fixed in the code, not in its test. |
 
 The `sdlc` skill also ships two scripts. [review-package.mjs](skills/sdlc/scripts/review-package.mjs) writes the
@@ -161,7 +163,7 @@ All of it is on your machine.
 
 | File | Contents |
 |---|---|
-| `~/.sdlc/trace.jsonl` | One line per event: session start, skill gated or loaded, refusal kind, check and verify times, review dispatch and result. Each line names the repo by folder name only. No code, prompt, transcript text or command output. Past 1 MB it moves to `trace.1.jsonl`. |
+| `~/.sdlc/trace.jsonl` | One line per event: session start, skill gated, loaded or delivered, refusal kind, check and verify times, review dispatch and result. Each line names the repo by folder name only. No code, prompt, transcript text or command output. Past 1 MB it moves to `trace.1.jsonl`. |
 | `~/.sdlc/state.json` | Installed skills seen at the last session start, the absolute path of each repo with an `sdlc.json`, and the absolute paths of repos already offered `sdlc-init`. |
 | `~/.sdlc/board.html` | The board. |
 | `<gitdir>/sdlc-fix-mode` | Present while fix mode is on. |

@@ -329,7 +329,7 @@ function approvalReason(gate, root, config, input) {
 }
 
 /** {decision: "deny" | "ask" | "allow", reason, updatedInput?} or null. */
-export function guard(input) {
+export function guard(input, opts) {
   const e = normalize(input)
   if (e.tool === "Skill" && typeof e.ti.skill === "string" && (rootsFor(e.cwd).length || inStackMap(bareSkill(e.ti.skill)))) {
     for (const name of new Set([e.ti.skill, bareSkill(e.ti.skill)])) seenOnce(e.session, `skill:${e.agent}:${name}`)
@@ -371,7 +371,7 @@ export function guard(input) {
     const gate = (config.approve ?? []).find((a) => a.glob && matches(rel, a.glob))
     if (gate) return { decision: "ask", kind: "approve", reason: approvalReason(gate, root, config, input) }
   }
-  return skillGate(e, input) // last, so a real block above is never hidden behind a nudge
+  return skillGate(e, input, opts) // last, so a real block above is never hidden behind a nudge
 }
 
 export const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
@@ -517,35 +517,138 @@ function unloadedSkills(files, { session, agent } = {}) {
   return out
 }
 
-/** After the fact, for files a file tool did not announce (shell, subagents, MCP) and for `suggest`. */
-function skillAdvice(files, e = {}) {
-  const lines = unloadedSkills(files, e).map(({ rel, root, found }) =>
-    `- \`${rel}\` (${root}): ${found.map(({ skill, local }) => (local ? `\`${skill}\` (\`${local}\`)` : `\`${skill}\``)).join(", ")}`)
-  return lines.length
-    ? `Skill suggestions from sdlc.json. Use those relevant to the task and proceed with repo guidance if a skill is unavailable:\n${lines.join("\n")}`
-    : null
+// ---- delivery: a skill that is only named is mostly never read, so its text goes into context -----------------
+
+const DELIVER_CHARS = 9000 // under Claude's 10k hook cap and Codex's ~2,500 token spill
+const FRONTMATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/
+
+/** A skill's text without its frontmatter; no frontmatter means it is not a skill file, and it is not injected. */
+function skillItem({ skill, local, root }) {
+  const path = local ? (isAbsolute(local) ? local : join(root, local)) : skillPath(root, skill)
+  try {
+    const text = readFileSync(path, "utf8")
+    const head = text.match(FRONTMATTER)
+    return head ? { skill, title: `Skill \`${skill}\``, path, body: text.slice(head[0].length).trim() } : null
+  } catch {
+    return null // not on this machine, or unreadable: it stays a name
+  }
 }
 
-/** Before an edit: advice that arrived after the write was ignored in practice (0 of 39 in one project's logs), so the
- *  first edit of a mapped file is refused once, naming every unloaded skill of the whole edit in one refusal. Each
- *  skill is refused once per agent and session, so a retry always passes and the gate can never wedge a session. */
-function skillGate(e, input = {}) {
-  const hits = unloadedSkills(e.files, e)
+/** Items in order, each given an even share of what is left, so a long first one never drops the rest. */
+function pack(items, budget = DELIVER_CHARS) {
+  const full = []
+  const cut = []
+  let text = ""
+  items.forEach((item, i) => {
+    const head = `\n\n## ${item.title} (${item.path})\n`
+    const note = `\n[cut: Read ${item.path} for the rest before you go on]`
+    const share = Math.floor((budget - text.length) / (items.length - i)) - head.length
+    const whole = item.body.length <= share
+    text += head + (whole ? item.body : item.body.slice(0, Math.max(0, share - note.length)) + note)
+    if (item.skill) (whole ? full : cut).push(item.skill)
+  })
+  return { text, full, cut }
+}
+
+/** pack, plus the record: a skill delivered whole counts as loaded for this agent. */
+function deliver(items, e, via, repo, budget) {
+  const out = pack(items, budget)
+  for (const skill of out.full) for (const name of new Set([skill, bareSkill(skill)])) seenOnce(e.session, `skill:${e.agent}:${name}`)
+  if (out.full.length || out.cut.length) trace({ ev: "deliver", via, skills: out.full, cut: out.cut, session: e.session, agent: e.agent, repo: repoOf(repo) })
+  return out
+}
+
+/** After the fact, for files a file tool did not announce (shell, subagents, MCP) and for `suggest` (names only). */
+function skillAdvice(files, e = {}) {
+  const hits = unloadedSkills(files, e)
   if (!hits.length) return null
+  const lines = hits.map(({ rel, root, found }) =>
+    `- \`${rel}\` (${root}): ${found.map(({ skill, local }) => (local ? `\`${skill}\` (\`${local}\`)` : `\`${skill}\``)).join(", ")}`)
+  const items = e.session ? hits.flatMap(({ root, found }) => found.map((f) => skillItem({ ...f, root }))).filter(Boolean) : []
+  return `Skill suggestions from sdlc.json. Use those relevant to the task and proceed with repo guidance if a skill is unavailable:\n${lines.join("\n")}` +
+    (items.length ? deliver(items, e, "advice", hits[0].root).text : "")
+}
+
+/** Rule cards the host will not load before the write: all of them where it has no path rules, `.agents/rules` on Claude. */
+function ruleItems(files, { session, agent }, nativeRules) {
+  const out = []
+  for (const abs of files) {
+    const root = findRoot(dirname(abs))
+    if (!root) continue
+    for (const r of matchingRules(root, [posixRelative(root, abs)])) {
+      if (nativeRules && !r.name.startsWith(".agents/")) continue
+      const key = `${agent}:${root}:${r.name}`
+      if (seenOnce(session, key) || !existsSync(seenFile(session, key))) continue
+      out.push({ title: "Project rule", path: join(root, r.name), body: r.text.replace(FRONTMATTER, "").trim() })
+    }
+  }
+  return out
+}
+
+/** Before an edit: the first edit of a mapped file is refused once, and the refusal carries the text of every missing
+ *  skill and rule card, so the retry happens with them in context. Each is refused once per agent and session, so a
+ *  retry always passes and the gate can never wedge a session. */
+function skillGate(e, input = {}, { nativeRules = true, denyChars } = {}) {
+  const hits = unloadedSkills(e.files, e)
   const seen = new Set()
   let found = hits.flatMap(({ root, found }) => found.filter(({ skill }) => !seen.has(skill) && seen.add(skill)).map((f) => ({ ...f, root })))
-  const read = readSkillNames(input) // a library skill is loaded by Reading its SKILL.md
-  found = found.filter((f) => !read.has(bareSkill(f.skill)))
-  if (!found.length) return null
+  if (found.length) {
+    const read = readSkillNames(input) // a library skill is loaded by Reading its SKILL.md
+    found = found.filter((f) => !read.has(bareSkill(f.skill)))
+  }
+  const cards = ruleItems(e.files, e, nativeRules)
+  if (!found.length && !cards.length) return null
   const paths = found.filter((f) => f.local).map((f) => (isAbsolute(f.local) ? f.local : join(f.root, f.local)))
-  trace({ ev: "gate", skills: found.map((f) => f.skill), file: hits[0].rel, session: e.session, agent: e.agent, repo: repoOf(hits[0].root) })
+  if (found.length) trace({ ev: "gate", skills: found.map((f) => f.skill), file: hits[0].rel, session: e.session, agent: e.agent, repo: repoOf(hits[0].root) })
+  const { text, full } = deliver([...found.map(skillItem).filter(Boolean), ...cards], e, "gate", hits[0]?.root ?? dirname(e.files[0]), denyChars)
+  const named = found.filter((f) => !full.includes(f.skill))
   return {
     decision: "deny",
     kind: "skill",
-    reason: `sdlc.json or the stack map names skills for the files of this edit that this agent has not loaded: ${found.map((f) => `\`${f.skill}\``).join(", ")}. ` +
-      (paths.length ? `If the Skill tool does not list one, Read its SKILL.md instead: ${paths.join(", ")}. ` : "") +
-      "Load each one that applies, or say in one line why it does not, then retry the same edit: it passes.",
+    reason: `sdlc: held once so you read what binds this edit${found.length ? ` (skills: ${found.map((f) => `\`${f.skill}\``).join(", ")})` : ""}. ` +
+      (named.length ? `Load the ones not shown whole below (Skill tool, or Read the SKILL.md${paths.length ? `: ${paths.join(", ")}` : ""}). ` : "") +
+      (text ? `The text below is part of this repo's rules for this file: rewrite the edit so it follows every requirement in it, then retry; the retry passes. Skip one only if it cannot apply here, and say which.${text}` : "Then retry; the retry passes."),
   }
+}
+
+// ---- prompt: routes from the request to an ordered list of skills ---------------------------------------------
+
+const ROUTES_FILE = join(dirname(fileURLToPath(import.meta.url)), "routes.json")
+const MAX_ROUTED = 3
+
+/** Skills the request calls for, delivered before the first tool call. Routes: shipped, then sdlc.json `routes`
+ *  ({when: regex, skills: [in reading order], repo?}); `@role` is that role's provider; `"routes": false` turns all off. */
+export function prompt(input) {
+  const e = normalize(input)
+  const text = String(input.prompt ?? "")
+  if (!text || text.startsWith("/")) return null
+  const root = rootsFor(e.cwd)[0]
+  const config = root ? loadConfig(root) : {}
+  if (config.routes === false) return null
+  const base = root ?? e.cwd
+  const off = skillsOff(base)
+  const names = []
+  for (const route of [...readList(ROUTES_FILE), ...(Array.isArray(config.routes) ? config.routes : [])]) {
+    if (typeof route?.when !== "string" || !Array.isArray(route.skills) || (route.repo && !root)) continue
+    try {
+      if (!new RegExp(route.when, "iu").test(text)) continue
+    } catch {
+      continue // a bad pattern costs only its route
+    }
+    for (const k of route.skills) {
+      if (typeof k !== "string") continue
+      const name = k.startsWith("@") ? config.providers?.[k.slice(1)] ?? DEFAULT_PROVIDERS[k.slice(1)] : k
+      if (typeof name === "string" && name !== "inline" && !names.includes(name) && !off.has(name) && !off.has(bareSkill(name))) names.push(name)
+    }
+  }
+  const items = names
+    .filter((name) => !existsSync(seenFile(e.session, `skill:${e.agent}:${name}`)))
+    .map((skill) => skillItem({ skill, root: base }))
+    .filter((item) => item && !existsSync(seenFile(e.session, `routed:${e.agent}:${item.skill}`)))
+    .slice(0, MAX_ROUTED)
+    .filter((item) => !seenOnce(e.session, `routed:${e.agent}:${item.skill}`))
+  if (!items.length) return null
+  return `sdlc: this request matches skills ${items.map((i) => `\`${i.skill}\``).join(", then ")}. Their text follows in reading order; apply what fits.${deliver(items, e, "prompt", base).text}`
 }
 
 // ---- trace: which skills were gated and which were actually loaded ----------------------------------
@@ -764,7 +867,7 @@ function readSkillNames(input) {
   const own = e.agent === "main" ? file : join(dirname(file), basename(file, ".jsonl"), "subagents", `agent-${e.agent}.jsonl`)
   try {
     const size = statSync(own).size
-    const [text] = tailText(own, Math.max(0, size - 2_000_000))
+    const [text] = tailText(own, Math.max(0, size - 2_000_000, e.agent === "main" ? epochOf(e.session).size : 0))
     return new Set(skillReads(text).map((r) => r.skill))
   } catch {
     return new Set()
@@ -773,7 +876,7 @@ function readSkillNames(input) {
 
 /** Per session: what was gated, what was loaded and how, what was gated and never loaded. Newest session by default. */
 export function traceReport({ session, all = false } = {}) {
-  const events = readTrace().events.filter((e) => e.ev === "gate" || e.ev === "load") // start, verify and the rest are the board's
+  const events = readTrace().events.filter((e) => e.ev === "gate" || e.ev === "load" || e.ev === "deliver") // start, verify and the rest are the board's
   const ids = [...new Set(events.map((e) => e.session))]
   const pick = session ? [session] : all ? ids.slice(-5) : ids.slice(-1)
   if (!pick.length || !events.length) return "No skill trace yet."
@@ -782,6 +885,7 @@ export function traceReport({ session, all = false } = {}) {
     for (const e of events) {
       if (e.ev === "gate") for (const k of e.skills) g.add(`${e.session}|${e.agent}|${bareSkill(k)}`)
       if (e.ev === "load") l.add(`${e.session}|${e.agent}|${bareSkill(e.skill)}`)
+      if (e.ev === "deliver") for (const k of e.skills) l.add(`${e.session}|${e.agent}|${bareSkill(k)}`)
     }
     const followed = [...g].filter((k) => l.has(k)).length
     return `all sessions: ${ids.length}, skills gated ${g.size}, then loaded ${followed}${g.size ? ` (${Math.round((100 * followed) / g.size)}%)` : ""}\n`
@@ -791,18 +895,43 @@ export function traceReport({ session, all = false } = {}) {
     if (!mine.length) return `No trace for session ${id}.`
     const loads = mine.filter((e) => e.ev === "load")
     const loaded = new Set(loads.flatMap((e) => [e.skill, bareSkill(e.skill)]))
+    const delivered = mine.filter((e) => e.ev === "deliver").flatMap((e) => e.skills.map((skill) => ({ skill, via: e.via })))
+    for (const d of delivered) loaded.add(d.skill).add(bareSkill(d.skill))
     const gated = [...new Set(mine.filter((e) => e.ev === "gate").flatMap((e) => e.skills))]
     const lost = gated.filter((s) => !loaded.has(s) && !loaded.has(bareSkill(s)))
     return [`session ${id} (${mine[0].t.slice(0, 16).replace("T", " ")}): gated ${gated.length}, loaded ${loads.length}`,
       `  loaded: ${loads.map((e) => `${e.skill} (${e.via})`).join(", ") || "none"}`,
+      `  delivered: ${delivered.map((d) => `${d.skill} (${d.via})`).join(", ") || "none"}`,
       `  gated, not loaded: ${lost.join(", ") || "none"}`].join("\n")
   }).join("\n")
 }
 
 // ---- check -----------------------------------------------------------------------------------
 
-const seenFile = (session, key) =>
-  join(tmpdir(), `sdlc-seen-${createHash("sha256").update(JSON.stringify([session, key])).digest("hex")}`)
+const hashed = (x) => createHash("sha256").update(JSON.stringify(x)).digest("hex")
+const epochFile = (session) => join(tmpdir(), `sdlc-epoch-${hashed(session)}`)
+/** What a compaction or clear dropped is not in context any more: `n` retires the marks, `size` the earlier Reads. */
+function epochOf(session) {
+  try {
+    return JSON.parse(readFileSync(epochFile(session), "utf8"))
+  } catch {
+    return { n: 0, size: 0 }
+  }
+}
+function newEpoch(input) {
+  const { session } = normalize(input)
+  let size = 0
+  try {
+    size = statSync(input.transcript_path).size
+  } catch {}
+  try {
+    writeFileSync(epochFile(session), JSON.stringify({ n: epochOf(session).n + 1, size }))
+  } catch {} // unrecorded: nothing is delivered twice
+}
+const seenFile = (session, key) => {
+  const { n } = epochOf(session)
+  return join(tmpdir(), `sdlc-seen-${hashed(n ? [session, key, n] : [session, key])}`)
+}
 
 function seenOnce(session, key) {
   try {
@@ -815,7 +944,7 @@ function seenOnce(session, key) {
 }
 
 /** Checks one existing file. `rules`: also return the rule cards it needs that this session has not seen. */
-export function checkFile(abs, { rules = false, session = "nosession", deadline = Date.now() + CHECK_BUDGET_MS } = {}) {
+export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS } = {}) {
   if (!existsSync(abs)) return null
   const root = findRoot(dirname(abs))
   if (!root) return null
@@ -824,7 +953,7 @@ export function checkFile(abs, { rules = false, session = "nosession", deadline 
   const rel = posixRelative(root, abs)
   const out = []
   if (rules) {
-    const cards = matchingRules(root, [rel]).filter((r) => !seenOnce(session, `${root}:${r.name}`))
+    const cards = matchingRules(root, [rel]).filter((r) => !seenOnce(session, `${agent}:${root}:${r.name}`))
     if (cards.length) out.push(`Project rules for ${rel}:\n${cards.map((r) => r.text).join("\n\n")}`)
   }
   const failures = []
@@ -852,7 +981,7 @@ export function checkFile(abs, { rules = false, session = "nosession", deadline 
 export function check(input, { rules = false } = {}) {
   const e = normalize(input)
   const deadline = Date.now() + CHECK_BUDGET_MS
-  const msgs = e.files.map((f) => checkFile(f, { rules, session: e.session, deadline })).filter(Boolean)
+  const msgs = e.files.map((f) => checkFile(f, { rules, session: e.session, agent: e.agent, deadline })).filter(Boolean)
   const advice = skillAdvice(e.files.filter(existsSync), e)
   if (advice) msgs.push(advice)
   return msgs.length ? msgs.join("\n\n") : null
@@ -951,7 +1080,7 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     }
     if (written.length > MAX_BASH_FILES) continue // linting this many is verify's job
     for (const f of written) {
-      const m = checkFile(f, { rules, session: e.session, deadline })
+      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline })
       if (m) msgs.push(m)
     }
   }
@@ -1176,7 +1305,8 @@ export function doctor(cwd = process.cwd()) {
     if (!configDir(r)) return `${basename(r)} (${r}): no sdlc.json (not guarded any more)`
     try {
       const c = loadConfig(r)
-      const p = [...configProblems(r, c), ...driftProblems(r, c), ...missingPrograms(r, c)]
+      const node = run("node --version", r, c, 10_000).ok ? [] : ["node does not start in this folder (version manager range?): every sdlc hook is silently off here"]
+      const p = [...node, ...configProblems(r, c), ...driftProblems(r, c), ...missingPrograms(r, c)]
       return p.length ? `${basename(r)} (${r}):\n${p.map((x) => `  - ${x}`).join("\n")}` : `${basename(r)}: ok`
     } catch (e) {
       return `${basename(r)} (${r}): sdlc.json unreadable: ${e.message}`
@@ -1185,6 +1315,7 @@ export function doctor(cwd = process.cwd()) {
 }
 
 export function start(input, stateFile = stateFileFor(normalize(input).session)) {
+  if (input.source === "compact" || input.source === "clear") newEpoch(input)
   const base = projectDir(input)
   const roots = rootsFor(base)
   trace({ ev: "start", v: pluginVersion(), session: normalize(input).session, repo: repoOf(base) })
@@ -1399,6 +1530,7 @@ export const HOSTS = {
   // Claude Code. Codex reads the same JSON (and gets the plugin root as CLAUDE_PLUGIN_ROOT too).
   claude: {
     nativeRules: true,
+    denyChars: 40_000, // a refusal reason is not under the 10k context cap (measured by the canary eval)
     start: (m) => ({ json: { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: m } } }),
     guard: (g) => ({
       json: {
@@ -1411,18 +1543,20 @@ export const HOSTS = {
       },
     }),
     context: (m) => ({ json: { hookSpecificOutput: { hookEventName: "PostToolUse", additionalContext: m } } }),
+    prompt: (m) => ({ json: { hookSpecificOutput: { hookEventName: "UserPromptSubmit", additionalContext: m } } }),
     block: (m) => ({ stderr: m, exit: 2 }),
     warn: (m) => ({ json: { systemMessage: m } }),
   },
   // Codex: as Claude, but no path-scoped rules, and no documented "ask" from a hook.
   codex: {
-    nativeRules: false,
+    nativeRules: false, // no denyChars: Codex spills long hook output to a file
     start: (m) => HOSTS.claude.start(m),
     guard: (g) =>
       g.decision === "allow"
         ? HOSTS.claude.guard(g)
         : HOSTS.claude.guard({ decision: "deny", reason: g.decision === "ask" ? `${g.reason}. Ask the user, and retry only after they approve.` : g.reason }),
     context: (m) => HOSTS.claude.context(m),
+    prompt: (m) => HOSTS.claude.prompt(m),
     block: (m) => HOSTS.claude.block(m),
     warn: (m) => HOSTS.claude.warn(m),
   },
@@ -1431,6 +1565,7 @@ export const HOSTS = {
     start: (m) => ({ json: { hookSpecificOutput: { hookEventName: "SessionStart", additionalContext: m } } }),
     guard: (g) => ({ json: { decision: g.decision, reason: g.reason } }),
     context: (m) => ({ json: { hookSpecificOutput: { hookEventName: "AfterTool", additionalContext: m } } }),
+    prompt: (m) => ({ json: { hookSpecificOutput: { hookEventName: "BeforeAgent", additionalContext: m } } }),
     block: (m) => ({ json: { decision: "deny", reason: m } }),
     warn: (m) => ({ json: { systemMessage: m } }),
   },
@@ -1528,7 +1663,7 @@ function main() {
     const msg = start(input)
     if (msg) emit(host.start(msg))
   } else if (mode === "guard") {
-    let g = guard(input)
+    let g = guard(input, host)
     // A hook's "ask" prompts even in bypassPermissions, the mode in which the user said not to be asked: an approve
     // gate then yields to the session's own permission mode. Denies (secrets, denyBash, protect) still block.
     if (g?.decision === "ask" && input.permission_mode === "bypassPermissions") g = null
@@ -1552,6 +1687,9 @@ function main() {
       const msg = bashCheck(input, m, { rules })
       if (msg) emit(host.context(msg, session))
     }
+  } else if (mode === "prompt") {
+    const msg = host.prompt && prompt(input)
+    if (msg) emit(host.prompt(msg))
   } else if (mode === "flush") {
     if (host.flush) emit(host.flush(session))
   } else if (mode === "verify") {

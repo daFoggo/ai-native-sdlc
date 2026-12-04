@@ -26,7 +26,7 @@ test("every Claude agent is its shared prompt plus frontmatter", () => {
 })
 
 test("hook files call sdlc.mjs with a real mode and host, and none sits where another host auto-loads it", () => {
-  const modes = ["start", "guard", "check", "bash", "verify", "flush"]
+  const modes = ["start", "guard", "check", "bash", "verify", "flush", "prompt"]
   const files = { "hooks/claude-codex.json": "claude", "hooks/gemini.json": "gemini", "hooks.json": "antigravity" }
   for (const [file, host] of Object.entries(files)) {
     const cmds = JSON.stringify(json(file)).match(/sdlc\.mjs\\?"? [a-z]+(?: [a-z]+)?/g)
