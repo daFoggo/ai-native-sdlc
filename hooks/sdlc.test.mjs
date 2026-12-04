@@ -1557,13 +1557,14 @@ test("delivery: the refusal carries the skill body without its frontmatter", () 
   assert.equal(r.edit("app/db/x.sql"), null)
 })
 
-test("delivery: a huge skill is cut inside the budget and a second skill still arrives", () => {
+test("delivery: a skill that does not fit is pointed at, not cut; a second skill still arrives", () => {
   const r = routed({ skills: [{ glob: "app/**", skill: "big" }, { glob: "app/**", skill: "small" }] })
   withSkill(r, "big", "x".repeat(40_000))
   withSkill(r, "small")
   const why = reason(r.edit("app/a.ts"))
-  assert.ok(why.length <= 9_800, String(why.length))
-  assert.match(why, /cut: Read [^\n]*big[^\n]*SKILL\.md/)
+  assert.ok(why.length <= 1_500, String(why.length))
+  assert.match(why, /too long to show\. Read [^\n]*big[^\n]*SKILL\.md to the end before/)
+  assert.doesNotMatch(why, /xxxx/) // no half text: it costs tokens and was followed 1 of 5
   assert.match(why, /RULE-CANARY/)
 })
 
@@ -1690,4 +1691,75 @@ test("delivery: Claude's refusal carries a long skill whole; its context channel
   }
   assert.match(JSON.parse(hookRun("guard", make())).hookSpecificOutput.permissionDecisionReason, /END-CANARY/)
   assert.doesNotMatch(JSON.parse(hookRun("guard", make(), "gemini")).reason, /END-CANARY/)
+})
+
+test("delivery: the trace counts the characters put in context", () => {
+  const r = routed()
+  withSkill(r)
+  const session = `chars-${process.pid}-${Date.now()}`
+  guard({ ...edit(r.root, "app/db/x.sql"), session_id: session })
+  assert.match(traceReport({ session }), /put in context: [1-9]\d* characters/)
+})
+
+test("prompt routing: routes of this machine apply in any folder", () => {
+  const home = mkdtempSync(join(BASE, "home-"))
+  mkdirSync(join(home, ".sdlc"), { recursive: true })
+  mkdirSync(join(home, ".claude/skills/mine"), { recursive: true })
+  writeFileSync(join(home, ".claude/skills/mine/SKILL.md"), "---\nname: mine\n---\nMINE-CANARY")
+  writeFileSync(join(home, ".sdlc/routes.json"), JSON.stringify([{ when: "bảng tính", skills: ["mine"] }]))
+  const out = spawnSync("node", [SCRIPT, "prompt"], { input: JSON.stringify({ prompt: "làm Bảng Tính", cwd: home, session_id: `user-${Date.now()}` }), encoding: "utf8", env: { ...process.env, SDLC_HOME: home } }).stdout
+  assert.match(out, /MINE-CANARY/)
+})
+
+test("delivery: the trace counts a delivery of rule cards alone", () => {
+  const r = routed({ skills: [] })
+  mkdirSync(join(r.root, ".agents/rules"), { recursive: true })
+  writeFileSync(join(r.root, ".agents/rules/ui.md"), "---\npaths:\n  - app/**\n---\nCARD-CANARY")
+  const session = `cardchars-${process.pid}-${Date.now()}`
+  guard({ ...edit(r.root, "app/a.ts"), session_id: session })
+  assert.match(traceReport({ session }), /put in context: [1-9]\d* characters/)
+})
+
+test("delivery: skills that fit together arrive whole, however uneven", () => {
+  const r = routed({ skills: [{ glob: "app/**", skill: "long" }, { glob: "app/**", skill: "short" }] })
+  withSkill(r, "long", `${"x".repeat(6_000)}LONG-END`)
+  withSkill(r, "short", "SHORT-END")
+  const why = reason(guard({ ...edit(r.root, "app/a.ts"), session_id: `uneven-${Math.random()}` }, { denyChars: 9_000 }))
+  assert.match(why, /LONG-END/)
+  assert.match(why, /SHORT-END/)
+})
+
+test("prompt routing: text the host wrote, not the user, matches no route", () => {
+  const r = routed({ providers: { debug: "dbg" } })
+  withSkill(r, "dbg")
+  const ask = (text) => hookRun("prompt", { prompt: text, cwd: r.root, session_id: `host-${Math.random()}` })
+  for (const text of [
+    "<task-notification>\n<summary>there is a bug</summary>",
+    "[SYSTEM NOTIFICATION - NOT USER INPUT]\nthere is a bug",
+    "<system-reminder>there is a bug</system-reminder>",
+    "<local-command-stdout>there is a bug</local-command-stdout>",
+  ]) assert.equal(ask(text), "", text)
+  assert.match(ask("<pasted_content id=\"1\">trace</pasted_content> there is a bug"), /RULE-CANARY/)
+})
+
+test("delivery: past the session cap an agent gets paths only, until a compaction", () => {
+  const names = Array.from({ length: 9 }, (_, i) => `s${i}`)
+  const r = routed({ skills: names.map((s) => ({ glob: `app/${s}.ts`, skill: s })) })
+  for (const s of names) withSkill(r, s, `${"x".repeat(8_000)}END-${s}`)
+  const session = `budget-${process.pid}-${Date.now()}`
+  const why = (s, extra) => reason(guard({ ...edit(r.root, `app/${s}.ts`), session_id: session, ...extra }))
+  const got = names.slice(0, 8).map((s) => why(s))
+  assert.match(got[0], /END-s0/)
+  assert.match(got[7], /too long to show/)
+  assert.ok(got.join("").length < 65_000, String(got.join("").length))
+  assert.match(why("s8", { agent_id: "a1" }), /END-s8/) // another agent has its own context
+  start({ cwd: r.root, session_id: session, source: "compact" })
+  assert.match(why("s0"), /END-s0/)
+})
+
+test("delivery: a host that sends no session id is not capped across runs", () => {
+  const names = Array.from({ length: 9 }, (_, i) => `n${process.pid}-${Date.now()}-${i}`)
+  const r = routed({ skills: names.map((s) => ({ glob: `app/${s}.ts`, skill: s })) })
+  for (const s of names) withSkill(r, s, `${"x".repeat(8_000)}END-CANARY`)
+  for (const s of names) assert.match(reason(guard(edit(r.root, `app/${s}.ts`))), /END-CANARY/)
 })

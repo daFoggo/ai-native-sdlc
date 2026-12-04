@@ -520,6 +520,7 @@ function unloadedSkills(files, { session, agent } = {}) {
 // ---- delivery: a skill that is only named is mostly never read, so its text goes into context -----------------
 
 const DELIVER_CHARS = 9000 // under Claude's 10k hook cap and Codex's ~2,500 token spill
+const SESSION_CHARS = 60_000 // about 15k tokens of skill text per agent context; past it, paths only
 const FRONTMATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/
 
 /** A skill's text without its frontmatter; no frontmatter means it is not a skill file, and it is not injected. */
@@ -534,27 +535,39 @@ function skillItem({ skill, local, root }) {
   }
 }
 
-/** Items in order, each given an even share of what is left, so a long first one never drops the rest. */
+/** Items in order, each whole if it fits with room left to point at the ones after it. One that does not fit is only
+ *  pointed at: half a text was followed 1 of 5, "Read it" 5 of 5 (canary eval). */
 function pack(items, budget = DELIVER_CHARS) {
   const full = []
   const cut = []
   let text = ""
-  items.forEach((item, i) => {
-    const head = `\n\n## ${item.title} (${item.path})\n`
-    const note = `\n[cut: Read ${item.path} for the rest before you go on]`
-    const share = Math.floor((budget - text.length) / (items.length - i)) - head.length
-    const whole = item.body.length <= share
-    text += head + (whole ? item.body : item.body.slice(0, Math.max(0, share - note.length)) + note)
+  const parts = items.map((item) => ({
+    item,
+    head: `\n\n## ${item.title} (${item.path})\n`,
+    pointer: `[too long to show. Read ${item.path} to the end before you change anything, and apply what it requires]`,
+  }))
+  parts.forEach(({ item, head, pointer }, i) => {
+    const reserve = parts.slice(i + 1).reduce((n, p) => n + p.head.length + p.pointer.length, 0)
+    const whole = text.length + head.length + item.body.length + reserve <= budget
+    text += head + (whole ? item.body : pointer)
     if (item.skill) (whole ? full : cut).push(item.skill)
   })
   return { text, full, cut }
 }
 
 /** pack, plus the record: a skill delivered whole counts as loaded for this agent. */
-function deliver(items, e, via, repo, budget) {
-  const out = pack(items, budget)
+function deliver(items, e, via, repo, budget = DELIVER_CHARS) {
+  const spent = seenFile(e.session, `spent:${e.agent}`)
+  let used = 0
+  try {
+    used = readFileSync(spent, "utf8").split("\n").reduce((n, line) => n + Number(line), 0)
+  } catch {} // nothing delivered yet
+  const out = pack(items, e.session === "nosession" ? budget : Math.min(budget, Math.max(0, SESSION_CHARS - used)))
+  try {
+    if (out.text) appendFileSync(spent, `${out.text.length}\n`)
+  } catch {} // unrecorded: the cap just counts less
   for (const skill of out.full) for (const name of new Set([skill, bareSkill(skill)])) seenOnce(e.session, `skill:${e.agent}:${name}`)
-  if (out.full.length || out.cut.length) trace({ ev: "deliver", via, skills: out.full, cut: out.cut, session: e.session, agent: e.agent, repo: repoOf(repo) })
+  if (out.text) trace({ ev: "deliver", via, skills: out.full, cut: out.cut, chars: out.text.length, session: e.session, agent: e.agent, repo: repoOf(repo) })
   return out
 }
 
@@ -615,20 +628,22 @@ function skillGate(e, input = {}, { nativeRules = true, denyChars } = {}) {
 
 const ROUTES_FILE = join(dirname(fileURLToPath(import.meta.url)), "routes.json")
 const MAX_ROUTED = 3
+// Hosts send their own notices through the same hook as the user's words.
+const HOST_TEXT = /^\s*(\[SYSTEM NOTIFICATION|<(task-notification|system-reminder|local-command-|command-|teammate-message|agent-message|event ))/
 
-/** Skills the request calls for, delivered before the first tool call. Routes: shipped, then sdlc.json `routes`
+/** Skills the request calls for, delivered before the first tool call. Routes: shipped, then this machine's ~/.sdlc/routes.json, then sdlc.json `routes`
  *  ({when: regex, skills: [in reading order], repo?}); `@role` is that role's provider; `"routes": false` turns all off. */
 export function prompt(input) {
   const e = normalize(input)
   const text = String(input.prompt ?? "")
-  if (!text || text.startsWith("/")) return null
+  if (!text || text.startsWith("/") || HOST_TEXT.test(text)) return null
   const root = rootsFor(e.cwd)[0]
   const config = root ? loadConfig(root) : {}
   if (config.routes === false) return null
   const base = root ?? e.cwd
   const off = skillsOff(base)
   const names = []
-  for (const route of [...readList(ROUTES_FILE), ...(Array.isArray(config.routes) ? config.routes : [])]) {
+  for (const route of [...readList(ROUTES_FILE), ...readList(join(userHome(), ".sdlc", "routes.json")), ...(Array.isArray(config.routes) ? config.routes : [])]) {
     if (typeof route?.when !== "string" || !Array.isArray(route.skills) || (route.repo && !root)) continue
     try {
       if (!new RegExp(route.when, "iu").test(text)) continue
@@ -902,6 +917,7 @@ export function traceReport({ session, all = false } = {}) {
     return [`session ${id} (${mine[0].t.slice(0, 16).replace("T", " ")}): gated ${gated.length}, loaded ${loads.length}`,
       `  loaded: ${loads.map((e) => `${e.skill} (${e.via})`).join(", ") || "none"}`,
       `  delivered: ${delivered.map((d) => `${d.skill} (${d.via})`).join(", ") || "none"}`,
+      `  put in context: ${mine.reduce((n, e) => n + (e.ev === "deliver" ? e.chars ?? 0 : 0), 0)} characters`,
       `  gated, not loaded: ${lost.join(", ") || "none"}`].join("\n")
   }).join("\n")
 }

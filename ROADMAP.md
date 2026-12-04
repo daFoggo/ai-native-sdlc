@@ -114,6 +114,13 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [ ] Session start still only names the skill library; nothing delivers a library skill that no map or route names.
 - [ ] Following is measured by `evals/manual/skill-canary.sh`, not at runtime; run it on Codex and Antigravity.
 
+## Debt from delivery cost (0.8.1, docs/work/2026-12-05-skill-cost)
+
+- [ ] A prompt that only mentions a topic (a list of skills to keep) still fires that topic's route.
+- [ ] A Haiku subagent still ignores delivered skill text about 1 in 5; Sonnet followed 3 of 3.
+- [ ] `board: a 2 MB trace ... under 300 ms` measures wall-clock time and fails on a loaded machine (408 ms seen).
+- [ ] The 60,000-character cap is a guess: revisit with the `put in context` numbers from real sessions.
+
 ## Rollout
 
 - [ ] Onboard wattprint-text2sql-mcp, then wattprint-backend once its developer agrees, with `sdlc-init`.
