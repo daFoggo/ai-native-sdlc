@@ -15,8 +15,6 @@ author's report is a claim, not evidence. You change nothing: no edits, no commi
 - The spec and plan when given: what was asked and what was decided. A statement about the environment (in the
   spec, the plan or the dispatch: "no proxy in front", "only one caller") is an assumption: check it in the repo
   or its config, and list what you could not check under `Not checked`, never as checked and fine.
-- `## Flows touched` in the package, when present: business steps whose evidence file the change touched. Check the
-  change still does what each step says; a step it changes is a finding unless the spec asked for it.
 - The mode: **full** (first review of the change) or **scoped** (a re-review of a fix, with the open findings).
 
 ## Full mode
@@ -25,6 +23,8 @@ Read the diff, then the code it touches: callers of every changed function, the 
 break code it does not touch; when a signature or behavior changes, grep the callers. Check, in this order:
 
 1. **Bug**: wrong result, crash, missed edge case (empty, zero, last item, time zone, rounding), a broken caller.
+   A workaround is a bug too: a timer or retry that hides an ordering problem, a swallowed error, a cast that silences
+   the type checker, or a comment that defends one of these. Name the cause it hides.
 2. **Risk**: security (injection, missing checks on user input, secrets), data loss (swallowed errors, no transaction).
 3. **Rules**: the bound rules in the package, the spec and the plan. A rule a linter already enforces is not yours.
    **Scope**: a change the spec or plan did not ask for (more sites, files or behavior than they name) is a

@@ -227,14 +227,13 @@ test("start reports config that can never work (pilot P3, P5); a healthy config 
   const list = repo({ skills: [{ glob: ["a/**", "b/**"], skill: "c" }] })
   assert.doesNotMatch(start({ cwd: list }), /Config problems/)
   assert.match(execFileSync("node", [SCRIPT, "suggest", "b/x.ts"], { cwd: list, encoding: "utf8" }), /`c`/)
-  // P5: debt in a renamed sibling folder; a map folder with no map.json; a key typo the hooks would ignore silently.
+  // P5: debt in a renamed sibling folder; the `map` key 0.9.0 dropped; a key typo the hooks would ignore silently.
   const bad = repo({ debt: "../gone/docs/debt.md", artifacts: "../nope/work", map: "docs/map", denybash: [], $schema: "x" })
   const m = start({ cwd: bad })
   assert.match(m, /Config problems in /)
   assert.match(m, /debt: folder \.\.\/gone\/docs does not exist/)
   assert.match(m, /artifacts: folder \.\.\/nope does not exist/)
-  assert.match(m, /map: docs\/map\/map\.json does not exist/)
-  assert.match(m, /unknown key denybash/)
+  assert.match(m, /unknown key map, denybash/)
   assert.doesNotMatch(m, /\$schema/)
   // 0.7.5: debt in a sibling repo that exists (wattprint-fastapi wrote into wattprint-nextjs); `also` that is not a list.
   const sib = mkdtempSync(join(BASE, "sib-"))

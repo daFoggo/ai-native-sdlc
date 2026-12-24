@@ -1,10 +1,11 @@
 # Plan: <short name>
-Spec: <path to spec.md>. Approved by: <name>, <date>. Record: <ticket ID, or none>
+Spec: <path to spec.md>. Record: <ticket ID, or none>
 
 ## Global constraints
 <Project-wide values the spec fixes, one line each, verbatim.>
 
 ## Tasks
+<Each task is a slice that works end to end and passes its check before the next one starts.>
 
 ### 1. <name>
 - Files: <create/modify, exact paths>

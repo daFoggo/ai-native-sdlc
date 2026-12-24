@@ -62,7 +62,8 @@ one runs for dozens of turns.
      check mode and a line-length rule belong here, so they fail on the edit rather than at the end.
    - `protect` for vendored or generated paths, `denyBash` for commands the docs forbid, `approve` for the paths and
      commands that need a named person (migrations, infra, production deploys), `tests` globs for fix mode,
-     `riskyPaths` that force lane L. Secret scanning is on unless `"secrets": false`.
+     `riskyPaths` whose new logic needs an approved spec (auth, money, migrations: keep it to
+     those, since each entry adds a stop). Secret scanning is on unless `"secrets": false`.
    - Without `skills`, the repo is routed by its detected stack (`hooks/stacks.json`, skills found on this machine): set
      `"stacks": false` to opt out, or write `skills` to curate (a non-empty list replaces the stack map).
    - `skills` maps code paths to the skills the repo installs for them (`{ "glob": "apps/**/*.tsx", "skill":
@@ -100,7 +101,8 @@ one runs for dozens of turns.
      `hooks/gemini.json` into the repo's `.gemini/settings.json` (Gemini reads extension hooks only from a path the
      other hosts also auto-load, so they ship as this template).
 9. **CI**, the gate no agent can skip and the only one for cloud agents: run the `verify` command in the repo's
-   CI if it is not already there. Offer the playbook's other jobs from `../sdlc/templates/ci/`: `pr-review.yml`
+   CI if it is not already there. Offer a dependency vulnerability check beside it, with the package manager's own
+   command (`npm audit`, `pnpm audit --prod`, `pip-audit`), after a run that shows what it reports today. Offer the playbook's other jobs from `../sdlc/templates/ci/`: `pr-review.yml`
    (review against REVIEW.md, @claude fixes), `agent-evals.yml` (real tasks as evals, run when agent config
    changes) and `build-triage.yml`. Closing the loop from production uses `../sdlc/templates/maintain/bands.yaml`.
 10. **Prove it.** Run `verify`, and list each CI step beside the part of `verify` that covers it. Trigger each hook once on each host in use: an edit that breaks a check, an edit to

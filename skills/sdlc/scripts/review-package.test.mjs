@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { loadConfig, matchingRules, rulePaths, touchedFlows } from "./review-package.mjs"
+import { loadConfig, matchingRules, rulePaths } from "./review-package.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./review-package.mjs", import.meta.url))
 
@@ -106,27 +106,7 @@ test("--snapshot as base: work already dirty at the start stays out of the packa
   assert.doesNotMatch(p, /leftover/)
 })
 
-const bmap = {
-  flows: [
-    {
-      id: "pay",
-      name: "Checkout",
-      steps: [
-        { id: "a", label: "Pay", evidence: [{ file: "app\\pay.ts", line: 3, kind: "observed" }] },
-        { id: "b", label: "Receipt", evidence: [{ file: "app/gone.ts", kind: "inferred" }, { file: "docs/r.md", kind: "documented" }] },
-      ],
-    },
-  ],
-}
-
-test("touchedFlows lists steps whose evidence changed and evidence files that are gone", () => {
-  const r = touchedFlows(bmap, ["app/pay.ts"], (f) => f !== "app/gone.ts")
-  assert.deepEqual(r.touched, ["Checkout › Pay — app/pay.ts:3 (observed)"])
-  assert.deepEqual(r.missing, ["Checkout › Receipt — app/gone.ts"])
-  assert.deepEqual(touchedFlows(bmap, ["x.ts"], () => true), { touched: [], missing: [] })
-})
-
-test("the package gets flows touched from sdlc.json map, and lists artifacts instead of inlining them", () => {
+test("the package lists artifacts instead of inlining them", () => {
   const root = mkdtempSync(join(tmpdir(), "sdlc-pkg-"))
   const git = (...a) => execFileSync("git", ["-c", "user.email=e@x", "-c", "user.name=e", ...a], { cwd: root, encoding: "utf8" })
   const pkg = () => readFileSync(execFileSync("node", [SCRIPT, base], { cwd: root, encoding: "utf8" }).trim(), "utf8")
@@ -138,18 +118,7 @@ test("the package gets flows touched from sdlc.json map, and lists artifacts ins
   writeFileSync(join(root, "app/pay.ts"), "export const a = 2\n")
   mkdirSync(join(root, "docs/work/x"), { recursive: true })
   writeFileSync(join(root, "docs/work/x/spec.md"), "SPEC BODY\n")
-  assert.doesNotMatch(pkg(), /Flows touched/) // no sdlc.json map
-  mkdirSync(join(root, ".claude"))
-  mkdirSync(join(root, "docs/map"))
-  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ map: "docs/map" }))
-  assert.doesNotMatch(pkg(), /Flows touched/) // map folder without map.json
-  writeFileSync(join(root, "docs/map/map.json"), JSON.stringify(bmap))
-  writeFileSync(join(root, "docs/map/index.html"), "RENDERED PAGE\n")
   const p = pkg()
-  assert.match(p, /^docs\/map\/index\.html$/m)
-  assert.doesNotMatch(p, /RENDERED PAGE/)
-  assert.match(p, /## Flows touched[^\n]*\n- Checkout › Pay — app\/pay\.ts:3 \(observed\)/)
-  assert.match(p, /## Map evidence missing[^\n]*\n- Checkout › Receipt — app\/gone\.ts/)
   assert.match(p, /docs\/work\/x\/spec\.md/) // listed
   assert.doesNotMatch(p, /SPEC BODY/) // not inlined
 })
@@ -163,46 +132,28 @@ test("loadConfig adds sdlc.local.json lists to the team's; a repo without sdlc.j
   const root = mkdtempSync(join(tmpdir(), "sdlc-cfg-"))
   assert.deepEqual(loadConfig(root), {})
   mkdirSync(join(root, ".claude"))
-  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ tests: ["a"], map: "m" }))
-  writeFileSync(join(root, ".claude/sdlc.local.json"), JSON.stringify({ tests: ["b"], map: "n" }))
-  assert.deepEqual(loadConfig(root), { tests: ["a", "b"], map: "n" })
+  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ tests: ["a"], debt: "m" }))
+  writeFileSync(join(root, ".claude/sdlc.local.json"), JSON.stringify({ tests: ["b"], debt: "n" }))
+  assert.deepEqual(loadConfig(root), { tests: ["a", "b"], debt: "n" })
 })
 
-test("a non-string map in sdlc.json does not crash the package", () => {
-  const root = mkdtempSync(join(tmpdir(), "sdlc-pkg-"))
-  const git = (...a) => execFileSync("git", ["-c", "user.email=e@x", "-c", "user.name=e", ...a], { cwd: root, encoding: "utf8" })
-  git("init", "-q")
-  writeFileSync(join(root, "a.ts"), "1\n")
-  git("add", "-A"); git("commit", "-qm", "init")
-  const base = git("rev-parse", "HEAD").trim()
-  writeFileSync(join(root, "a.ts"), "2\n")
-  mkdirSync(join(root, ".claude"))
-  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ map: { dir: "x" } }))
-  assert.match(readFileSync(execFileSync("node", [SCRIPT, base], { cwd: root, encoding: "utf8" }).trim(), "utf8"), /## Stat/)
-})
-
-test("a <base> <head> package reads the map and evidence as they were at head, not the working tree", () => {
+test("a <base> <head> package shows the tree at head, not the working tree", () => {
   const root = mkdtempSync(join(tmpdir(), "sdlc-pkg-"))
   const git = (...a) => execFileSync("git", ["-c", "user.email=e@x", "-c", "user.name=e", ...a], { cwd: root, encoding: "utf8" })
   git("init", "-q")
   mkdirSync(join(root, "app"))
   mkdirSync(join(root, ".claude"))
-  mkdirSync(join(root, "docs/map"), { recursive: true })
-  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ map: "./docs\\map/", artifacts: "./docs/work" }))
+  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ artifacts: "./docs\\work/" }))
   writeFileSync(join(root, "app/pay.ts"), "1\n")
-  writeFileSync(join(root, "app/gone.ts"), "1\n")
-  writeFileSync(join(root, "docs/map/map.json"), JSON.stringify(bmap))
   git("add", "-A"); git("commit", "-qm", "init")
   const base = git("rev-parse", "HEAD").trim()
   writeFileSync(join(root, "app/pay.ts"), "2\n")
   mkdirSync(join(root, "docs/work/x"), { recursive: true })
   writeFileSync(join(root, "docs/work/x/spec.md"), "SPEC BODY\n")
   git("add", "-A"); git("commit", "-qm", "pay")
-  // After head: the map is emptied and gone.ts deleted, uncommitted. A package of base..HEAD must not see either.
-  writeFileSync(join(root, "docs/map/map.json"), JSON.stringify({ flows: [] }))
-  rmSync(join(root, "app/gone.ts"))
+  writeFileSync(join(root, "app/pay.ts"), "3\n") // after head, uncommitted
   const p = readFileSync(execFileSync("node", [SCRIPT, base, "HEAD"], { cwd: root, encoding: "utf8" }).trim(), "utf8")
-  assert.match(p, /## Flows touched[^\n]*\n- Checkout › Pay/)
-  assert.doesNotMatch(p, /app\/gone\.ts/)
-  assert.doesNotMatch(p, /SPEC BODY/) // `./docs/work` in sdlc.json still lists artifacts instead of inlining them
+  assert.match(p, /^\+2$/m)
+  assert.doesNotMatch(p, /^\+3$/m)
+  assert.doesNotMatch(p, /SPEC BODY/) // `./docs\\work/` in sdlc.json still lists artifacts instead of inlining them
 })

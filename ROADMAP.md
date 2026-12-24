@@ -60,7 +60,7 @@ Open work after the first pilot (2026-11-20, wattprint-web). Most important firs
 - [ ] A hook that keeps `plan.md` in step with the diff (the playbook suggests one; today it is an instruction).
 - [x] A verifier subagent that runs the app and checks behavior against `plan.md` before done (0.5.15: `sdlc:verifier`,
       lane L before R1). Left: nothing enforces that it ran; `disallowedTools` is its only guard besides the prompt.
-- [ ] Spec generation triggered by an accepted `intent.md` (a CI job on merge), and the managed-settings example.
+- [ ] The managed-settings example.
 
 - [x] Writes that bypass the file tools: a subagent or MCP tool now gets the after-tool check (0.3.2). Left: Codex's
       hosted tools skip hooks by design, and edits made outside the agent (an editor) are seen only by Stop verify.
@@ -120,6 +120,11 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [ ] A Haiku subagent still ignores delivered skill text about 1 in 5; Sonnet followed 3 of 3.
 - [ ] `board: a 2 MB trace ... under 300 ms` measures wall-clock time and fails on a loaded machine (408 ms seen).
 - [ ] The 60,000-character cap is a guess: revisit with the `put in context` numbers from real sessions.
+
+## Debt from one gate (0.9.0, docs/work/2026-12-24-one-gate-shift-left)
+
+- [ ] No hook counts approvals or sees that the verifier and R1 ran together. Compare the next real lane L changes with
+      tanstart-kit's sign-in change before adding one.
 
 ## Rollout
 

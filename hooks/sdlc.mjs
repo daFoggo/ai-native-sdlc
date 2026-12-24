@@ -1250,7 +1250,7 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
 const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
-  "providers", "models", "scopedReviewLines", "skills", "stacks", "map", "artifacts", "debt", "pathPrepend", "secrets"])
+  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets"])
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
  *  shows up before the agent trips on it. Silent (no tokens) when the config is healthy. */
@@ -1269,8 +1269,6 @@ export function configProblems(root, c, home = homedir()) {
     out.push("skills: also must be a list of skill names; the others are ignored")
   if (c.verifyFast !== undefined && (typeof c.verifyFast !== "string" || !c.verifyFast.trim() || typeof c.verify !== "string" || !c.verify.trim()))
     out.push("verifyFast: set a non-empty quick command and keep verify for the full handoff check")
-  if (typeof c.map === "string" && !existsSync(join(root, c.map, "map.json")))
-    out.push(`map: ${posixRelative(root, join(root, c.map, "map.json"))} does not exist (reviews list no flows)`)
   if (c.skills !== undefined && skillMap(c).length !== (Array.isArray(c.skills) ? c.skills.length : -1))
     out.push("skills: must be a list of { glob: string or list of strings, skill: string }; the malformed entries are ignored")
   if ((c.approve ?? []).some((a) => a?.preview !== undefined && (typeof a.preview !== "string" || !a.preview.trim())))
@@ -1525,7 +1523,7 @@ function stackLine(dirs) {
 }
 
 // The skill's Roles table, here too: in practice the stage skills went unused in sessions that never loaded `sdlc`.
-const STAGES = [["intent", "lane L intent"], ["spec", "spec"], ["plan", "plan"], ["debug", "a bug"], ["ui-new", "a new page"]]
+const STAGES = [["intent", "lane L intent (opens spec.md)"], ["spec", "spec"], ["plan", "plan"], ["debug", "a bug"], ["ui-new", "a new page"]]
 const DEFAULT_PROVIDERS = {
   intent: "superpowers:brainstorming", spec: "superpowers:brainstorming", plan: "superpowers:writing-plans",
   debug: "superpowers:systematic-debugging", // ui-new has no default: a repo names its own in providers

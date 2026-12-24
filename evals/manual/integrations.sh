@@ -74,8 +74,7 @@ X
     ok=$(cd "$d" && node --test src/*.test.mjs >/dev/null 2>&1 && echo tests-green || echo tests-red)
     echo "$EXP run $i: $ok $out" ;;
   superpowers-L)
-    sed -i 's/"tests"/"riskyPaths": ["src\/auth\/**"], "tests"/' "$d/.claude/sdlc.json"; (cd "$d" && git commit -qam risky)
-    out=$(runp "$d" "Add src/auth/session.mjs: createSession(userId) returns {token, expiresAt} with a random 32-byte hex token and a 30-minute expiry, and isExpired(session, now). Tests in src/auth/session.test.mjs. I approve every artifact (intent, spec, plan) in advance and will not answer questions; decide sensibly, write the artifacts, build it, and tell me where you ended." --plugin-dir "$PLUGIN" --plugin-dir "$SP")
+    out=$(runp "$d" "This is a new subsystem across several modules. Add src/auth/session.mjs: createSession(userId) returns {token, expiresAt} with a random 32-byte hex token and a 30-minute expiry, and isExpired(session, now); src/auth/store.mjs: save, find and delete sessions in memory; src/auth/guard.mjs: requireSession(token, now) returns the session or throws. Tests beside them in src/auth/*.test.mjs. I approve every artifact (spec, plan) in advance and will not answer questions; decide sensibly, write the artifacts, build it, and tell me where you ended." --plugin-dir "$PLUGIN" --plugin-dir "$SP")
     ok=$(cd "$d" && node --test src/auth/*.test.mjs >/dev/null 2>&1 && echo tests-green || echo tests-red)
     arts=$(cd "$d" && ls docs/work/*/ 2>/dev/null | tr '\n' ' ')
     echo "superpowers-L run $i: $ok artifacts=[$arts] $out" ;;

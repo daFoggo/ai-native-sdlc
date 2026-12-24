@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The playbook's leading and lagging indicators that git alone can answer, for one repo.
 //   node metrics.mjs [since]     run inside the repo; since is any git date ("30 days ago", 2026-11-01)
-// Per artifact folder (docs/work/<date>-<slug>): intent → spec → plan hours, spec commits after the first plan
+// Per artifact folder (docs/work/<date>-<slug>): spec → plan hours, spec commits after the first plan
 // commit (requirements rework), plan commits after it (plan kept in step with the build). Repo-wide since `since`:
 // changes to agent instructions and rule cards (each one a mistake turned into a rule), fix commits, debt added.
 
@@ -28,12 +28,11 @@ export function workItems(root) {
     .filter((d) => d.isDirectory())
     .map((d) => {
       const at = (f) => times(root, `${dir}/${d.name}/${f}`)
-      const [intent, spec, plan] = ["intent.md", "spec.md", "plan.md"].map(at)
+      const [spec, plan] = ["spec.md", "plan.md"].map(at)
       const first = (t) => (t.length ? t[t.length - 1] : null)
       const planStart = first(plan)
       return {
         item: d.name,
-        intentToSpecH: hours(first(intent), first(spec)),
         specToPlanH: hours(first(spec), planStart),
         specReworkAfterPlan: planStart ? spec.filter((t) => t > planStart).length : null,
         planUpdates: planStart ? plan.length - 1 : null,
@@ -70,8 +69,8 @@ function main() {
   const items = workItems(root)
   console.log(`# sdlc metrics for ${root}\n`)
   if (items.length) {
-    console.log("| Work item | intent→spec h | spec→plan h | spec rework after plan | plan updates |\n|---|---|---|---|---|")
-    for (const r of items) console.log(`| ${r.item} | ${r.intentToSpecH ?? "-"} | ${r.specToPlanH ?? "-"} | ${r.specReworkAfterPlan ?? "-"} | ${r.planUpdates ?? "-"} |`)
+    console.log("| Work item | spec→plan h | spec rework after plan | plan updates |\n|---|---|---|---|")
+    for (const r of items) console.log(`| ${r.item} | ${r.specToPlanH ?? "-"} | ${r.specReworkAfterPlan ?? "-"} | ${r.planUpdates ?? "-"} |`)
   } else console.log("No artifact folders yet (lane L writes them).")
   const s = repoStats(root, since)
   console.log(`\nSince ${s.since}: ${s.commits} commits, ${s.fixCommits} fixes; agent instructions changed ${s.agentInstructionChanges}x, rule cards/REVIEW.md ${s.ruleCardChanges}x; debt items added ${s.debtItemsAdded}; shortcut: comments in tree ${s.shortcutsInTree}.`)

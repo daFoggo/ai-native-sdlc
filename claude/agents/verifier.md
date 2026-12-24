@@ -1,6 +1,6 @@
 ---
 name: verifier
-description: Fresh-context behavior check for lane L in the sdlc process. Give it the spec and plan paths; it starts or reuses the app, exercises each requirement through the browser, API or CLI, and reports PASS/FAIL/NOT RUN per item. Changes nothing.
+description: Fresh-context behavior check for lane L and `riskyPaths` changes in the sdlc process. Give it the spec path, and the plan path when there is one; it starts or reuses the app, exercises each requirement through the browser, API or CLI, and reports PASS/FAIL/NOT RUN per item. Changes nothing.
 disallowedTools: Edit, Write, NotebookEdit
 model: sonnet
 ---
@@ -19,7 +19,9 @@ claim, not evidence. You read the code only to find how to run it; a requirement
 
 - The spec and plan paths, and on a rerun the IDs that failed before: check only those. Nothing else from the
   author: a claim in the dispatch about the environment is an assumption you check.
-- How to run the app: the repo's README, CLAUDE.md or AGENTS.md, its package scripts or Makefile, `.claude/launch.json`.
+- The repo's own verification skill, when it has one (a skill whose description says it checks the running app): use its
+  way to start and drive the app and its feature map.
+- Otherwise, how to run the app: the repo's README, CLAUDE.md or AGENTS.md, its package scripts or Makefile, `.claude/launch.json`.
 
 ## Steps
 

@@ -44,23 +44,6 @@ export function matchingRules(root, files) {
   return out
 }
 
-/** From a business map (business-map skill): the steps whose evidence file is among the changed files, and the
- *  evidence files that no longer exist. Paths compare with `/`, whatever the map was written on. */
-export function touchedFlows(map, files, exists) {
-  const changed = new Set(files)
-  const touched = []
-  const missing = new Set()
-  for (const f of map.flows ?? [])
-    for (const s of f.steps ?? [])
-      for (const e of s.evidence ?? []) {
-        const file = String(e.file ?? "").replaceAll("\\", "/")
-        const at = `${f.name ?? f.id} › ${s.label ?? s.id} — ${file}`
-        if (changed.has(file)) touched.push(`${at}${e.line ? `:${e.line}` : ""} (${e.kind})`)
-        if (file && !exists(file)) missing.add(at)
-      }
-  return { touched, missing: [...missing] }
-}
-
 /** The folder that holds the repo's sdlc.json (`.agents/` wins). */
 export const configDir = (dir) => [".agents", ".claude"].map((c) => join(dir, c)).find((c) => existsSync(join(c, "sdlc.json")))
 
@@ -129,13 +112,9 @@ function main() {
   const config = loadConfig(root)
   // As git spells repo paths: `./docs\map/` in sdlc.json is `docs/map`.
   const gitPath = (p) => p.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "")
-  const map = typeof config.map === "string" ? gitPath(config.map) : null
   // The change's own intent/spec/plan reach the reviewer by path; inlining them here pays for them twice.
   const artifacts = `${gitPath(String(config.artifacts ?? "docs/work"))}/`
-  const docs = files.filter((f) => f.startsWith(artifacts) || (map && f === `${map}/index.html`)) // rendered from map.json
-  // The map and its evidence as they are at `to` (the head, or the snapshot of the working tree), not on disk now.
-  const atTo = map ? new Set(run("ls-tree", "-r", "--name-only", "-z", to).split("\0").filter(Boolean)) : null
-  const flows = map && atTo.has(`${map}/map.json`) ? touchedFlows(JSON.parse(run("show", `${to}:${map}/map.json`)), files, (f) => atTo.has(f)) : null
+  const docs = files.filter((f) => f.startsWith(artifacts))
   const diff = run("diff", CONTEXT, range, "--", ".", ...[...big, ...docs].map((f) => `:(exclude,literal)${f}`))
   const parts = [
     `# Review package ${since ? `fix since ${since.slice(0, 9)}` : head ? range : `${base.slice(0, 9)}..working tree`}`,
@@ -146,9 +125,7 @@ function main() {
       : `## Commits\n${run("log", "--oneline", `${base}..${head ?? "HEAD"}`) || "(none yet; the work is uncommitted)"}`,
     `## Stat\n${run("diff", "--stat", range)}`,
     big.length ? `## Not inlined (binary or over ${MAX_FILE_LINES} changed lines; read them if they matter)\n${big.join("\n")}` : "",
-    docs.length ? `## Listed, not inlined (artifacts reach you by path; the map's index.html is rendered from map.json)\n${docs.join("\n")}` : "",
-    flows?.touched.length ? `## Flows touched (check the change against each step)\n${flows.touched.map((l) => `- ${l}`).join("\n")}` : "",
-    flows?.missing.length ? `## Map evidence missing (the business map is stale here)\n${flows.missing.map((l) => `- ${l}`).join("\n")}` : "",
+    docs.length ? `## Listed, not inlined (artifacts reach you by path)\n${docs.join("\n")}` : "",
     ...rules.map((r) => `## Rule: ${r.name}\n${r.text}`),
     `## Diff\n${diff || "(no changes)"}`,
   ]

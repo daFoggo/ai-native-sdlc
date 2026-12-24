@@ -3,7 +3,7 @@
 `sdlc` is a plugin for coding agents (Claude Code, Codex, Antigravity, Gemini CLI). It does two jobs in a repo:
 
 1. **It gives the agent a process.** The `sdlc` skill sorts each change into a lane by size and risk. It names the
-   artifacts each lane writes (intent, spec, plan), and it runs a review loop with a fresh reviewer, at most three
+   artifacts each lane writes (spec, plan), and it runs a review loop with a fresh reviewer, at most three
    rounds. It follows the [AI-Native SDLC Playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
 2. **It enforces the repo's own rules with hooks.** The rules come from the repo: lint, tests, protected paths and
    commands that need approval. The hooks run the repo's checks after every edit and its verify command when the agent
@@ -60,7 +60,9 @@ The [sdlc skill](skills/sdlc/SKILL.md) holds the full process. In short:
 |---|---|---|
 | S | Copy, config, styling, a rename: no new logic | Edit. The hooks check it. No review. |
 | M | A feature or fix in one area | Short spec and plan in chat, build, verify, review loop |
-| L | Several modules, a new subsystem, or a `riskyPaths` file | `intent.md`, `spec.md` and `plan.md`, each approved, then build, verify, review loop |
+| L | Several modules or a new subsystem | `spec.md`, which you approve, then `plan.md`, build, verify and review together, fixes |
+
+You approve once, at the spec. New logic in a `riskyPaths` file inside one area stays lane M, with a saved spec you approve first.
 
 New logic is never lane S, however short the change.
 
@@ -86,7 +88,7 @@ machine-only overrides: its lists are appended and its other values replace the 
 | `tests` | globs | Test files. They are read-only while fix mode is on. |
 | `denyBash` | `[{pattern, reason}]` | Shell commands the agent may not run (regex). |
 | `approve` | `[{glob or pattern, reason, preview?}]` | Edits (`glob`) or commands (`pattern`) that need your approval. `preview` is a command whose output is shown with the question. Not asked in a session that bypasses permission prompts. |
-| `riskyPaths` | globs | Changes that need lane L. A scoped review that touches one runs on Opus. |
+| `riskyPaths` | globs | New logic here needs a spec you approve before the build, whatever its size. A scoped review that touches one runs on Opus. |
 | `skills` | `[{glob, skill, label?}]` | Skills the agent must load before it edits a matching file. `glob` is a string or a list. `label` names the work in a few English words for the board. A non-empty list replaces stack routing. |
 | `stacks` | `false` | Turns off stack routing when there is no `skills` list. |
 | `routes` | `[{when, skills, repo?}]` or `false` | Skills delivered when your request matches `when` (a case-insensitive regex), in reading order, at most 3. `@debug` and other `@role` names resolve through `providers`. `false` turns off all routes, shipped ones too. |
@@ -96,7 +98,6 @@ machine-only overrides: its lists are appended and its other values replace the 
 | `scopedReviewLines` | number | A scoped round with at most this many changed code lines runs on Sonnet. Default 60; `0` makes every round Opus. |
 | `artifacts` | folder | Where lane L artifacts go. Default `docs/work`. |
 | `debt` | file | Where deferred work is listed. Default `docs/debt.md`. |
-| `map` | folder | A business map (`map.json`) for the `business-map` skill. The review package then lists the flows a change touches. |
 | `pathPrepend` | folders | Added to `PATH` for checks and verify. |
 
 Example:
@@ -129,7 +130,7 @@ On Claude Code, `/sdlc:board [repo]` builds the board and opens it. Everything e
 The `sdlc` skill also ships two scripts. [review-package.mjs](skills/sdlc/scripts/review-package.mjs) writes the
 change since a base commit, with the rule cards that bind it, into one file for the reviewer.
 [metrics.mjs](skills/sdlc/scripts/metrics.mjs) prints process indicators from git history, such as the time from
-intent to plan and how often the plan changed during the build.
+spec to plan and how often the plan changed during the build.
 
 ## The board
 
@@ -177,9 +178,8 @@ Set `SDLC_HOME` to keep `~/.sdlc` somewhere else.
 |---|---|
 | `skills/sdlc` | The process: lanes, artifacts and their templates, the review loop, the definition of done |
 | `skills/sdlc-init` | Sets a repo up: checks, rule cards, review policy, `sdlc.json` |
-| `skills/business-map` | Builds an evidence-linked map of a product's business flows and renders it. You start it; the agent does not. |
 | `claude/agents/reviewer.md` | The fresh-context reviewer (Opus, read-only) |
-| `claude/agents/verifier.md` | Checks lane L behavior through the app, API or CLI before review (Sonnet, changes nothing) |
+| `claude/agents/verifier.md` | Checks the behavior of lane L and `riskyPaths` changes through the app, API or CLI, alongside R1 (Sonnet, changes nothing) |
 | `commands/board.md` | `/sdlc:board` |
 | `commands/doctor.md` | `/sdlc:doctor` |
 | `hooks/sdlc.mjs` | Every hook and every CLI mode |

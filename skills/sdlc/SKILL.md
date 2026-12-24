@@ -16,12 +16,23 @@ below), so a skill can be swapped by editing one line. It works the same on ever
 | Lane | When | Path |
 |---|---|---|
 | **S** | Copy, config, styling, a rename: no new logic | Do it → hooks check → done. No review. |
-| **M** | A feature or fix inside one area | Short spec and plan in chat → build → verify → review loop (R1 always) |
-| **L** | Several modules, a new subsystem, or any `riskyPaths` from sdlc.json (auth, money, migrations) | intent → spec → plan, each saved and approved → build → verify → review loop |
+| **M** | A feature or fix inside one area | Short spec and plan in chat (`riskyPaths`: spec saved and approved) → build → verify → review loop (R1 always) |
+| **L** | Several modules or a new subsystem | spec, saved and approved → plan → build → verify and R1 together → fixes and re-review |
+
+Size picks the lane; risk adds a gate. New logic in a `riskyPaths` file from sdlc.json (auth, money, migrations) inside
+one area stays lane M, with its spec saved as `spec.md` and approved before the build.
 
 Lanes M and L start by restating the request in four lines at most: the goal, the problem it solves, the
-assumptions not yet confirmed, and only the questions whose answer would change the direction (lane L: this is the
-start of `intent.md`; when the intent provider runs, its playback is this restatement, not a second one). Say the lane in one line with the reason; the user can override. If the work grows, step up a lane and say so.
+assumptions not yet confirmed, and only the questions whose answer would change the direction. Put those questions in
+one round, each with the answer you recommend. A fact is yours to look up, and a question that running something
+would settle is yours to run. Say the lane in one line with the reason; the user can override. If the work grows, step
+up a lane and say so.
+
+**One stop.** The approval of `spec.md` is the only one before the build (lane M off `riskyPaths` has none). A
+provider's own stops (picking an approach, reviewing the plan, choosing how to execute) fold into it: put the approaches and
+your pick in the spec. Stop again only when the build shows the approved spec is wrong, or for an action that needs
+the user (`approve` in sdlc.json, a push, anything that cannot be undone).
+
 Note where you start, per repo the change touches: `git rev-parse HEAD` on a clean tree; on a dirty one
 `node <this skill dir>/scripts/review-package.mjs --snapshot`, so work already there stays out of the review. It is
 the review's `<base>`.
@@ -30,23 +41,29 @@ Size never skips review. A change with new logic (a branch, a computation, a par
 however short it is, and lanes M and L always get R1; "too small for a reviewer" means it was lane S, which holds
 only changes with no new logic. Pick the lane before building; never downgrade it afterwards to skip a step.
 
-## 1. Artifacts (lane L; lane M keeps spec and plan in chat)
+## 1. Artifacts (lane L, and the spec of a `riskyPaths` change; other lane M work keeps both in chat)
 
 In `<artifacts>/YYYY-MM-DD-<slug>/`, where `<artifacts>` is the folder sdlc.json names (`docs/work` only when it
 names none; the session-start line says which). Templates: [templates/](templates/); a repo's own templates in that
 folder win. When the work has a record elsewhere (a ticket, an incident), each artifact names its ID on the
-`Record:` line and the record gets the artifact's commit, so neither system is orphaned. Intent can also start from an incident, a failed CI run or a
-breached metric: write `intent.md` with `Source:` naming it and the evidence, then go through the same lanes.
+`Record:` line and the record gets the artifact's commit, so neither system is orphaned.
 
-1. `intent.md`: the problem in the originator's words, the outcome, who and what it touches, constraints, open
-   questions. Role `intent`. The user approves it.
-2. `spec.md`: requirements and design, written against the repo's docs and rules, with **Areas of concern** where
-   policies conflict or the spec is unsure. Role `spec`. The user approves it. When sdlc.json names a `map`, read
-   the steps of `<map>/map.json` whose evidence is in the files the change will touch, and put the flows it may
-   change into Areas of concern.
-3. `plan.md`: files that change, order, interfaces, the test that proves each step, risks, and a **Standards**
+1. `spec.md`: opens with the intent (the problem in the originator's words, the outcome, constraints), then
+   requirements and design, written against the repo's docs and rules, with **Areas of concern** where policies
+   conflict or the spec is unsure. Roles `intent` and `spec`. The user approves it. Work that starts from an incident, a
+   failed CI run or a breached metric names it on the `Source:` line with the evidence.
+   Before you ask for approval, move what you can to the left:
+   - Each requirement names the check that proves it, at the highest public interface that reaches it (the page, the
+     endpoint, the command) rather than an internal function.
+   - Name the one fact the change is safe because of and prove it by running real code. A fact you could not
+     prove is written `unproven`.
+   - The shape of an outside service comes from a real response. A shape known only from its
+     published contract is written `unproven`.
+   - Auth, money or user data: say who could abuse the change and what stops them.
+2. `plan.md`: files that change, order, interfaces, the test that proves each step, risks, and a **Standards**
    line per task naming the rule cards (`.claude/rules/` or `.agents/rules/`) that bind it. Role `plan`. Plans are where review loops are
-   prevented: an ambiguous plan is the main cause of extra rounds. When building departs from the plan, update
+   prevented: an ambiguous plan is the main cause of extra rounds. Each task is a slice that works end to end and passes its check
+   before the next one starts, not one layer of all of them. Check the plan against the spec yourself, then build. When building departs from the plan, update
    `plan.md` in the same commit.
 
 ## 2. Build
@@ -103,17 +120,21 @@ a host with no subagents gets the same file in a new session. Package the change
 `node <this skill dir>/scripts/review-package.mjs <base>` prints a file with everything since `<base>` (committed or
 not, new files included) and the rule cards that bind it.
 
-**Before R1 on lane L with runnable behavior** (a UI, an API, a CLI), check it by using it: on Claude Code dispatch
+**With R1, on lane L or a change whose spec `riskyPaths` made you save, when the behavior is runnable** (a UI, an API, a
+CLI), check it by using it. Dispatch the verifier and R1
+together on the same tree, and edit nothing until both report. On Claude Code dispatch
 the `sdlc:verifier` agent; elsewhere a fresh subagent whose instructions are [references/verifier.md](references/verifier.md),
-on a mid-tier model. Pass the spec and plan paths and nothing else. Fix every `FAIL` (a test that failed first, as
-for any bug), rerun it with the failed IDs added, and save its reports to `review.md`. A `NOT RUN` item is named in the
+on a mid-tier model. Pass the spec path, the plan path when there is one, and nothing else. Every `FAIL` joins
+R1's findings in the same fix pass (a test that failed first, as for any bug). Code changed for a `FAIL` always gets a scoped
+R2, also when R1 was clean, with the failed IDs in its list of findings. Rerun the verifier beside that R2 with the same
+IDs added, and save its reports to `review.md`. A `NOT RUN` item is named in the
 handoff with its reason. The verifier is not a review round and does not count toward the three.
 
 1. **R1, full.** Dispatch the reviewer with the package path (one per repo the change touches), the spec and plan
    paths, `mode: full`, and nothing else: no summary of the change and no claims about the environment ("no CDN in
    front", "only one caller"). A claim you hand over is taken as checked; an assumption belongs in the spec's
-   **Areas of concern**, where the reviewer tests it. Lane M keeps its spec in chat: write its restatement and
-   requirements as `spec.md` in the lane M folder (the one that holds `review.md`) and pass that path.
+   **Areas of concern**, where the reviewer tests it. Lane M keeps its spec in chat: unless an approved `spec.md`
+   is already saved, write its restatement and requirements as `spec.md` in the lane M folder (the one that holds `review.md`) and pass that path.
 2. Sort the findings yourself: **Must fix** and **Should fix** enter ONE fix pass, all together; each fix gets a
    test that failed first. A fix covers every place the finding's pattern occurs, not only the lines the reviewer
    cited, and its test covers the pattern: fixing the examples leaves the sibling for the next round. **Minor** stays out of the rounds (it never earns an R2 of its own) but is fixed, not parked: one pass after the
@@ -123,7 +144,7 @@ handoff with its reason. The verifier is not a review round and does not count t
    `<base>` and `Snapshot:` to `review.md` in the change's artifact folder (lane M: `<artifacts>/<date>-<slug>/`
    too, created for it), and update it after each round: a compaction keeps files, not the findings in chat.
 3. **R2, scoped.** Package the fix only: `review-package.mjs <base> --since <snapshot>`, where `<snapshot>` is the
-   `Snapshot:` line of the R1 package. Dispatch with `mode: scoped`, that package and the open findings only.
+   `Snapshot:` line of the R1 package. Dispatch with `mode: scoped`, that package and the open findings only (R1's, and the verifier's `FAIL`s).
 4. Still open after R2: one more fix pass, then **R3, scoped**, the last one, packaged `--since` the R2 snapshot.
 5. Anything open at the task's cap stops the loop: hand it to the user with your rulings. A fourth round does not
    converge; the problem is in the plan or the spec.
@@ -151,8 +172,12 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 - Work that carries record IDs (tickets, a bug list) ends with one line per ID: its status (fixed, deferred, not
   reproduced), the commit or PR (or `uncommitted`), and how it was fixed. An ID with no line is not done. Hand the
   lines to the user; update the tracker yourself only when the user asks.
-- A mistake corrected for the second time (by a review or by the user) goes into the repo's agent instructions
-  (CLAUDE.md or AGENTS.md) in this change, so the next session starts with it. Say when a change made them stale.
+- A mistake corrected for the second time (by a review or by the user) is made impossible in this change, at the highest
+  level that works: structure or types that cannot express it, then a lint or script whose message names the fix, then
+  a test, and only for a judgment call a line in CLAUDE.md or AGENTS.md (nothing fails when an agent skips it). See the
+  new check fail on the old mistake. When it needs more than this change should hold, propose it as the next one.
+  Say when a change made the agent instructions stale.
+- A change to what users can do updates the repo's verification skill or feature map, when it has one.
 - After the report, when the user moves to an unrelated change, suggest a fresh context first (`/clear` on Claude
   Code, a new session elsewhere): the artifacts, the debt file and git carry what the next change needs, while a
   long session pays for every earlier turn again on each new one. Say it once, in one line.
@@ -161,13 +186,13 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 
 ## 5. Measure
 
-`node <this skill dir>/scripts/metrics.mjs [since]` prints the playbook's indicators from git: intent to spec to plan
-times, spec rework after the plan, plan updates during the build, how often agent instructions and rule cards
+`node <this skill dir>/scripts/metrics.mjs [since]` prints the playbook's indicators from git: spec to plan
+time, spec rework after the plan, plan updates during the build, how often agent instructions and rule cards
 change, and debt added. Run it when the user asks how the process is doing.
 
 ## Roles and default providers
 
-Lane M does intent, spec, plan and build inline (in chat); their providers run in lane L, where the artifacts are
+Lane M does intent, spec, plan and build inline (in chat, or in the `spec.md` a `riskyPaths` change needs); their providers run in lane L, where the artifacts are
 worth their cost. Review, style, debug and ui-new apply in every lane where they fit.
 
 When a role applies and its provider is installed, invoke that skill (Claude: the Skill tool; Codex: `$name`;
@@ -177,10 +202,10 @@ and save what it produces in the artifact's place (its design doc becomes `spec.
 sdlc rules above still bind it: the lanes, the test policy, the review cap. A provider that asks the user
 questions one by one (brainstorming) is the one exception when the user said up front they will not answer:
 then write intent and spec inline and say so. The exception covers only that provider; plan and build still go
-through theirs. When brainstorming fills both roles, its playback is `intent.md` and its design doc is `spec.md`,
-both in the artifact folder (not `docs/superpowers/`). When the user delegates the calls ("just decide"), each
-artifact records that as its approval and the work goes on without stopping at the gates. `writing-plans` ends by asking how to execute: the answer is this repo's `build` role (inline
-unless sdlc.json names another), never a choice put to the user again.
+through theirs. When brainstorming fills both roles, its playback opens `spec.md` and its design doc is the rest,
+in the artifact folder (not `docs/superpowers/`). When the user delegates the calls ("just decide"), the
+spec records that as its approval and the work goes on without stopping. `writing-plans` ends by asking for a plan review and how to execute: neither goes to the user. The
+spec's approval covers the plan, and this repo's `build` role is how (inline unless sdlc.json names another).
 Override any of these in `sdlc.json` → `"providers": { "<role>": "<skill or 'inline'>" }`. If the named
 skill is not installed, do the role inline with the template and say so in one line.
 
