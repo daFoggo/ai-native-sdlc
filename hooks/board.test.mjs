@@ -13,7 +13,7 @@ const BASE = mkdtempSync(join(tmpdir(), "sdlc-board-"))
 after(() => rmSync(BASE, { recursive: true, force: true }))
 
 const DAY = 86_400_000
-const NOW = Date.parse("2026-12-03T12:00:00.000Z")
+const NOW = new Date().setUTCHours(12, 0, 0, 0) // today: the CLI tests read the real clock, so a fixed day expires
 const at = (days) => new Date(NOW - days * DAY).toISOString()
 const ev = (days, o) => ({ t: at(days), session: "s1", repo: "app", ...o })
 const opts = (o = {}) => ({ now: NOW, missing: [], fresh: [], ...o })
@@ -434,7 +434,7 @@ test("board: the page shows repo names as they are, with no project prefix cut o
 })
 
 test("aggregate: daily gives 14 UTC-day buckets, oldest first; a day with no priced cost is null, not 0", () => {
-  // NOW is 2026-12-03 12:00Z: 0.1 day back is still today (bucket 13), 2.1 days back is 12-01 (bucket 11), 13.5 days back is 11-20 (bucket 0)
+  // NOW is 12:00Z: 0.1 day back is still today (bucket 13), 2.1 days back is two days ago (bucket 11), 13.5 days back is bucket 0
   const events = [
     ev(0.1, { ev: "main", cost: 100, turns: 2 }), ev(0.2, { ev: "agent", type: "x", id: "a", cost: 50, turns: 1 }),
     ev(2.1, { ev: "deny", kind: "skill" }), ev(2.1, { ev: "deny", kind: "skill" }), ev(2.2, { ev: "start", session: "s2" }),
