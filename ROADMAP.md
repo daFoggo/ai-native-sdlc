@@ -78,7 +78,7 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
       provider that is not swappable per repo.
 - [x] Unit tests still leave `sdlc-state-*`/`sdlc-none-*` temp folders.
 
-## Debt from skill routing (0.4.11, docs/work/2026-11-23-skill-routing)
+## Debt from skill routing (0.4.11, docs/sdlc/2026-11-23-skill-routing)
 
 - [x] Capture real Claude Code payloads (`hooks/fixtures/claude/`): a Skill call (`tool_input.skill`) and an edit
       inside a subagent (`agent_id`). Docs list `agent_id`, but no fixture proves it; without it subagents share `main`. Verified live in a Claude Code session (main and a subagent get separate keys); no fixture file captured.
@@ -89,8 +89,8 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [x] 0.7.0: `sdlc.mjs board` writes one self-contained page (`~/.sdlc/board.html`): skill follow rate, review cost and
   findings per round and model, refusals by kind, verify and after-edit check time, hook errors, week against week, by
   repo, with up to five suggestions. New trace events (`start`, `deny`, `check`, `verify`, `reviewed`, `error`), a
-  `repo` field on every line, rotation to `trace.1.jsonl`, and the reviewer's `Counts:` line. docs/work/2026-12-03-sdlc-board.
-- [x] Board redesign (docs/work/2026-12-03-board-redesign): verdict chips, hero tiles with sparklines, a uPlot chart,
+  `repo` field on every line, rotation to `trace.1.jsonl`, and the reviewer's `Counts:` line. docs/sdlc/2026-12-03-sdlc-board.
+- [x] Board redesign (docs/sdlc/2026-12-03-board-redesign): verdict chips, hero tiles with sparklines, a uPlot chart,
   four tabs, bars instead of tables. Replaces the 0.7.0 size budget (100 KB, 10 KB JS) with: HTML at most 160 KB, uPlot
   at most 54 KB, own JS at most 30 KB, own CSS at most 9 KB, zero external requests; the test in `board.test.mjs` holds it.
 - [ ] Board, later: tokens for subagents other than the reviewer; dollars for sessions and for Codex or Gemini hosts; a statusline; per-repo health; history
@@ -102,10 +102,10 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [x] Change 2: `business-map` skill and the review package's "flows touched" section (0.5.0).
 - [x] review-package reads sdlc.json without `sdlc.local.json` (a near-copy of the hooks' `loadConfig`); a non-string `map` crashes it. Move `loadConfig` next to `matchingRules` and import it in the hooks.
 - [x] The package reads the business map from the working tree, also for an older `<base> <head>` range.
-- [ ] Friction items still open in `docs/work/2026-11-23-skill-routing/friction.md` (see its Status): 7, 9, 12.
+- [ ] Friction items still open in `docs/sdlc/2026-11-23-skill-routing/friction.md` (see its Status): 7, 9, 12.
 - [ ] A killed `npm test` process skips `test-tmp.mjs`'s exit handler and leaves its temp folder (low).
 
-## Debt from skill delivery (0.8.0, docs/work/2026-12-04-skill-delivery)
+## Debt from skill delivery (0.8.0, docs/sdlc/2026-12-04-skill-delivery)
 
 - [ ] Antigravity has no prompt routing (`PreInvocation` `lastUserInput` is unverified at runtime).
 - [ ] Codex: `spawn_agent` is not treated like `Agent`; Antigravity and Gemini skill Reads are not recognised, so a
@@ -114,14 +114,14 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 - [ ] Session start still only names the skill library; nothing delivers a library skill that no map or route names.
 - [ ] Following is measured by `evals/manual/skill-canary.sh`, not at runtime; run it on Codex and Antigravity.
 
-## Debt from delivery cost (0.8.1, docs/work/2026-12-05-skill-cost)
+## Debt from delivery cost (0.8.1, docs/sdlc/2026-12-05-skill-cost)
 
 - [ ] A prompt that only mentions a topic (a list of skills to keep) still fires that topic's route.
 - [ ] A Haiku subagent still ignores delivered skill text about 1 in 5; Sonnet followed 3 of 3.
 - [ ] `board: a 2 MB trace ... under 300 ms` measures wall-clock time and fails on a loaded machine (408 ms seen).
 - [ ] The 60,000-character cap is a guess: revisit with the `put in context` numbers from real sessions.
 
-## Debt from one gate (0.9.0, docs/work/2026-12-24-one-gate-shift-left)
+## Debt from one gate (0.9.0, docs/sdlc/2026-12-24-one-gate-shift-left)
 
 - [ ] No hook counts approvals or sees that the verifier and R1 ran together. Compare the next real lane L changes with
       tanstart-kit's sign-in change before adding one.
@@ -138,7 +138,7 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
   docs-only turns, so a README-only edit can pass locally and fail CI.
 - SKILL.md bug-fix input list lacks "or the code that produces it", which the reviewer accepts.
 - SKILL.md "a repo's own templates in that folder win" does not say where to look.
-- `templates/ci/pr-review.yml` and `templates/maintain/bands.yaml` still hardcode `docs/work`.
+- `templates/ci/pr-review.yml` and `templates/maintain/bands.yaml` still hardcode `docs/sdlc`.
 - `start` says "sdlc.json unreadable" also when only `sdlc.local.json` is broken; guard, check and verify still let a
   broken config throw (visible error, but for that repo only checked by hand).
 

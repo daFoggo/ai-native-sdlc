@@ -19,7 +19,7 @@ test("metrics read stage times, rework and repo-wide counts from git", () => {
     execFileSync("git", ["-c", "user.email=e@x", "-c", "user.name=e", "commit", "-qm", msg], { cwd: root, env: { ...process.env, GIT_AUTHOR_DATE: date, GIT_COMMITTER_DATE: date } })
     t += 3600
   }
-  const w = "docs/work/2026-11-01-x"
+  const w = "docs/sdlc/2026-11-01-x"
   commit(`${w}/spec.md`, "s", "docs: spec")
   commit(`${w}/plan.md`, "p", "docs: plan") // +1 h
   commit(`${w}/spec.md`, "s2", "docs: spec rework")

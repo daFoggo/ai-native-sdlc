@@ -207,7 +207,7 @@ test("start names the stage skills, so they are known before the sdlc skill load
 })
 
 test("start names where artifacts and debt go, from sdlc.json or the defaults", () => {
-  assert.match(start({ cwd: repo({}) }), /artifacts in docs\/work\/<date>-<slug>\/, debt in docs\/debt\.md/)
+  assert.match(start({ cwd: repo({}) }), /artifacts in docs\/sdlc\/<date>-<slug>\/, debt in docs\/debt\.md/)
   const own = start({ cwd: repo({ artifacts: "plans", debt: "TODO.md" }) })
   assert.match(own, /artifacts in plans\/<date>-<slug>\/, debt in TODO\.md/)
   // A parent of several repos: each gets its own paths, and one broken sdlc.json does not silence the rest.
@@ -255,7 +255,7 @@ test("start reports config that can never work (pilot P3, P5); a healthy config 
   assert.equal(execFileSync("node", [SCRIPT, "suggest", "x.py"], { cwd: off, encoding: "utf8" }), "")
   // R1: a malformed `skills` neither crashes start nor the guard; a folder inside the repo is made on first use.
   for (const skills of [{}, "x", [null], [{ glob: 1 }], [{ glob: [], skill: "a" }], [{ glob: ["a", 1], skill: "a" }]]) {
-    const r = repo({ skills, artifacts: "docs/work" })
+    const r = repo({ skills, artifacts: "docs/sdlc" })
     assert.match(start({ cwd: r }), /invoke the `sdlc` skill/)
     assert.doesNotMatch(start({ cwd: r }), /artifacts:/)
     assert.equal(guard({ ...edit(r, "x.py"), session_id: `bad-${Date.now()}` }), null)
@@ -509,10 +509,10 @@ test("R1-2c: stopping again on the same failing tree warns instead of passing si
 })
 
 test("R1-7: a turn that only changed docs or artifacts skips the full verify", () => {
-  const root = repo({ verify: "exit 1", artifacts: "docs/work" })
+  const root = repo({ verify: "exit 1", artifacts: "docs/sdlc" })
   gitc(root, "add", "-A"); gitc(root, "commit", "-qm", "init")
-  mkdirSync(join(root, "docs", "work", "x"), { recursive: true })
-  writeFileSync(join(root, "docs/work/x/intent.md"), "i")
+  mkdirSync(join(root, "docs", "sdlc", "x"), { recursive: true })
+  writeFileSync(join(root, "docs/sdlc/x/intent.md"), "i")
   writeFileSync(join(root, "README.md"), "r")
   assert.deepEqual(verify({ cwd: root }, stateFile()), { block: [], warn: [] })
   writeFileSync(join(root, "a.ts"), "1")
@@ -750,16 +750,16 @@ test("a docs-only session in a repo that was already dirty does not run verify",
   const state = stateFile()
   const stop = () => { markTouched(session, root); return verify({ cwd: root, session_id: session, stop_hook_active: false }, state) }
   start({ cwd: root, session_id: session }, state)
-  mkdirSync(join(root, "docs", "work"), { recursive: true })
-  writeFileSync(join(root, "docs/work/notes.json"), "1")
+  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
+  writeFileSync(join(root, "docs/sdlc/notes.json"), "1")
   assert.deepEqual(stop(), { block: [], warn: [] })
   start({ cwd: root, session_id: session }, state) // compaction or resume: keeps the first record
-  writeFileSync(join(root, "docs/work/notes.json"), "2")
+  writeFileSync(join(root, "docs/sdlc/notes.json"), "2")
   assert.deepEqual(stop(), { block: [], warn: [] })
   writeFileSync(join(root, "old.py"), "edited by the session")
   assert.equal(stop().block.length, 1)
   start({ cwd: root, session_id: session }, state) // must not absorb the session's own edit
-  writeFileSync(join(root, "docs/work/notes.json"), "3")
+  writeFileSync(join(root, "docs/sdlc/notes.json"), "3")
   assert.equal(stop().block.length, 1)
 })
 
@@ -1857,7 +1857,7 @@ test("the learning loop: a review with findings holds Stop once, a repeat asks f
   }
   const other = repo({}) // the session sits elsewhere: the package names the reviewed repo
   const stop = () => said(home, "verify", { cwd: other, session_id: session, transcript_path: tf, stop_hook_active: false })
-  const ledger = join(root, "docs", "work", "lessons.md")
+  const ledger = join(root, "docs", "sdlc", "lessons.md")
   const write = (...lines) => {
     mkdirSync(dirname(ledger), { recursive: true })
     writeFileSync(ledger, `# Lessons\n\n${lines.join("\n")}\n`)
@@ -1896,10 +1896,10 @@ test("PRICES: Opus 5.6 and Sonnet 5.6 have their own rows", () => {
 
 test("lessons: the latest date decides, wherever the line sits, and a guard may carry a line number", () => {
   const root = repo({})
-  mkdirSync(join(root, "docs", "work"), { recursive: true })
+  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
   writeFileSync(join(root, "g.mjs"), "")
   const open = (...lines) => {
-    writeFileSync(join(root, "docs", "work", "lessons.md"), lines.join("\n"))
+    writeFileSync(join(root, "docs", "sdlc", "lessons.md"), lines.join("\n"))
     return repeatedLessons(root, {}).map((x) => x.slug)
   }
   const old = (g) => `- 2026-12-01 \`x-y\` a | guard: ${g}`
@@ -1929,8 +1929,8 @@ test("the learning loop: a clean full review still asks for a missing guard; a r
     return said(home, "verify", { cwd: root, session_id: session, transcript_path: join(home, `${session}.jsonl`), stop_hook_active: false })
   }
   assert.equal(run("bare", bare, "must=1 should=0 minor=0"), "")
-  mkdirSync(join(root, "docs", "work"), { recursive: true })
-  writeFileSync(join(root, "docs", "work", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
+  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
+  writeFileSync(join(root, "docs", "sdlc", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
   assert.match(run("clean", root, "must=0 should=0 minor=2"), /more than once.*x-y/s)
 })
 
@@ -1948,7 +1948,7 @@ test("a shell ban stays when the cd cannot work, or when the command still point
 
 test("spec and proof: Stop holds once for a spec nobody read, and once for a reviewed change with no proof", () => {
   const home = homeFor()
-  const root = repo({ artifacts: "docs/work" })
+  const root = repo({ artifacts: "docs/sdlc" })
   const session = `spec-${basename(root)}`
   const tf = join(home, `${session}.jsonl`)
   writeFileSync(tf, "")
@@ -1969,12 +1969,12 @@ test("spec and proof: Stop holds once for a spec nobody read, and once for a rev
   }
   const stop = () => said(home, "verify", { cwd: root, session_id: session, transcript_path: tf, stop_hook_active: false }).trim()
   const spec = (slug, text) => {
-    mkdirSync(join(root, "docs", "work", slug), { recursive: true })
-    writeFileSync(join(root, "docs", "work", slug, "spec.md"), text)
+    mkdirSync(join(root, "docs", "sdlc", slug), { recursive: true })
+    writeFileSync(join(root, "docs", "sdlc", slug, "spec.md"), text)
   }
   const wrote = (slug, text) => {
     spec(slug, text)
-    said(home, "check", { ...edit(root, `docs/work/${slug}/spec.md`), session_id: session })
+    said(home, "check", { ...edit(root, `docs/sdlc/${slug}/spec.md`), session_id: session })
   }
 
   spec("other", "# Spec\n") // on disk, not written by this session
@@ -2000,21 +2000,21 @@ test("spec and proof: Stop holds once for a spec nobody read, and once for a rev
 
   // One that was committed before this session touched it was approved long ago.
   spec("old", "# Spec\n")
-  execFileSync("git", ["add", "docs/work/old"], { cwd: root })
+  execFileSync("git", ["add", "docs/sdlc/old"], { cwd: root })
   execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], { cwd: root })
   wrote("old", "# Spec\nmore\n")
   assert.equal(stop(), "")
 
-  review("r1", "docs/work/two/spec.md")
+  review("r1", "docs/sdlc/two/spec.md")
   agent("v1", "sdlc:verifier", false)
   assert.equal(stop(), "") // its proof is on the way
   agent("v1", "sdlc:verifier", true)
   assert.match(stop(), /## Proof/)
   assert.equal(stop(), "")
   spec("three", "# Spec\n\n## Fresh read\nThe reader did not run: not run.\n")
-  writeFileSync(join(root, "docs", "work", "three", "review.md"), "# Review\n\n## Proof\n| 1 | PASS |\n")
-  review("r2", join(root, "docs", "work", "three", "spec.md"))
-  review("r3", "docs/work/lane-m/spec.md")
+  writeFileSync(join(root, "docs", "sdlc", "three", "review.md"), "# Review\n\n## Proof\n| 1 | PASS |\n")
+  review("r2", join(root, "docs", "sdlc", "three", "spec.md"))
+  review("r3", "docs/sdlc/lane-m/spec.md")
   assert.equal(stop(), "")
   assert.deepEqual(events(home).filter((x) => x.ev === "lesson").map((x) => x.kind), ["spec", "spec", "proof"])
 })
@@ -2060,21 +2060,21 @@ test("spec hold: only the Status line and a real result in the section count, no
     ["# S\n\n## Fresh read\n**Points:** 3\n", false],
   ]) {
     const s = session({})
-    s.file("docs/work/x/spec.md", text)
+    s.file("docs/sdlc/x/spec.md", text)
     assert.equal(/nobody but its author/.test(s.stop()), held, text.slice(0, 80))
   }
 })
 
-test("spec and proof holds: a folder with a space or parentheses, and an artifacts folder written as ./docs/work", () => {
+test("spec and proof holds: a folder with a space or parentheses, and an artifacts folder written as ./docs/sdlc", () => {
   const parent = join(BASE, "my repos (v1)")
   mkdirSync(parent, { recursive: true })
   for (const quote of ["", "`", '"']) {
-    const s = session({ artifacts: "./docs/work" }, parent)
-    s.file("docs/work/a change (2)/spec.md", "# S\n")
+    const s = session({ artifacts: "./docs/sdlc" }, parent)
+    s.file("docs/sdlc/a change (2)/spec.md", "# S\n")
     assert.match(s.stop(), /nobody but its author/)
     const pkg = join(parent, `sdlc-review-${basename(s.root)}.md`)
     writeFileSync(pkg, `Repo: ${s.root}\n`)
-    s.agent("sdlc:reviewer", `mode: full\nPackage: ${quote}${pkg}${quote}\nSpec: ${quote}${join(s.root, "docs/work/a change (2)/spec.md")}${quote}`, CLEAN)
+    s.agent("sdlc:reviewer", `mode: full\nPackage: ${quote}${pkg}${quote}\nSpec: ${quote}${join(s.root, "docs/sdlc/a change (2)/spec.md")}${quote}`, CLEAN)
     assert.match(s.stop(), /no `## Proof`/, `quote ${quote}`)
   }
 })
@@ -2084,9 +2084,9 @@ test("spec and proof holds: a spec.md beside the artifacts folder is no change s
   s.file("docs/spec.md", "# Product\n")
   s.file("spec.md", "# Product\n")
   assert.equal(s.stop(), "")
-  s.file("docs/work/x/spec.md", "# S\n")
+  s.file("docs/sdlc/x/spec.md", "# S\n")
   assert.match(s.stop(), /what the reader understood.*Points: N, used: M.*reason for each point not used/s)
-  s.agent("sdlc:reviewer", "mode: full\n<spec>docs/work/x/spec.md</spec>", CLEAN)
+  s.agent("sdlc:reviewer", "mode: full\n<spec>docs/sdlc/x/spec.md</spec>", CLEAN)
   assert.match(s.stop(), /no `## Proof`/)
 })
 

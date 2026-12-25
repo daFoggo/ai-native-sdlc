@@ -116,10 +116,10 @@ test("the package lists artifacts instead of inlining them", () => {
   git("add", "-A"); git("commit", "-qm", "init")
   const base = git("rev-parse", "HEAD").trim()
   writeFileSync(join(root, "app/pay.ts"), "export const a = 2\n")
-  mkdirSync(join(root, "docs/work/x"), { recursive: true })
-  writeFileSync(join(root, "docs/work/x/spec.md"), "SPEC BODY\n")
+  mkdirSync(join(root, "docs/sdlc/x"), { recursive: true })
+  writeFileSync(join(root, "docs/sdlc/x/spec.md"), "SPEC BODY\n")
   const p = pkg()
-  assert.match(p, /docs\/work\/x\/spec\.md/) // listed
+  assert.match(p, /docs\/sdlc\/x\/spec\.md/) // listed
   assert.doesNotMatch(p, /SPEC BODY/) // not inlined
 })
 
@@ -143,17 +143,17 @@ test("a <base> <head> package shows the tree at head, not the working tree", () 
   git("init", "-q")
   mkdirSync(join(root, "app"))
   mkdirSync(join(root, ".claude"))
-  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ artifacts: "./docs\\work/" }))
+  writeFileSync(join(root, ".claude/sdlc.json"), JSON.stringify({ artifacts: "./docs\\sdlc/" }))
   writeFileSync(join(root, "app/pay.ts"), "1\n")
   git("add", "-A"); git("commit", "-qm", "init")
   const base = git("rev-parse", "HEAD").trim()
   writeFileSync(join(root, "app/pay.ts"), "2\n")
-  mkdirSync(join(root, "docs/work/x"), { recursive: true })
-  writeFileSync(join(root, "docs/work/x/spec.md"), "SPEC BODY\n")
+  mkdirSync(join(root, "docs/sdlc/x"), { recursive: true })
+  writeFileSync(join(root, "docs/sdlc/x/spec.md"), "SPEC BODY\n")
   git("add", "-A"); git("commit", "-qm", "pay")
   writeFileSync(join(root, "app/pay.ts"), "3\n") // after head, uncommitted
   const p = readFileSync(execFileSync("node", [SCRIPT, base, "HEAD"], { cwd: root, encoding: "utf8" }).trim(), "utf8")
   assert.match(p, /^\+2$/m)
   assert.doesNotMatch(p, /^\+3$/m)
-  assert.doesNotMatch(p, /SPEC BODY/) // `./docs\\work/` in sdlc.json still lists artifacts instead of inlining them
+  assert.doesNotMatch(p, /SPEC BODY/) // `./docs\\sdlc/` in sdlc.json still lists artifacts instead of inlining them
 })

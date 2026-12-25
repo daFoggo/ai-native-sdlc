@@ -1,5 +1,5 @@
 # Spec: skill routing by path and the restate step (change 1 of 2)
-Intent: docs/work/2026-11-23-skill-routing/intent.md. Status: approved (delegated). Record: none
+Intent: docs/sdlc/2026-11-23-skill-routing/intent.md. Status: approved (delegated). Record: none
 
 ## Requirements
 1. `sdlc.json` accepts `"skills": [{ "glob": <glob or list>, "skill": "<name>" }]`. `sdlc.local.json` adds to it

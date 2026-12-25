@@ -1,5 +1,5 @@
 # Spec: sdlc board
-Intent: docs/work/2026-12-03-sdlc-board/intent.md. Status: approved (owner delegated the calls, 2026-12-03). Record: none
+Intent: docs/sdlc/2026-12-03-sdlc-board/intent.md. Status: approved (owner delegated the calls, 2026-12-03). Record: none
 
 ## Requirements
 

@@ -1,5 +1,5 @@
 # Plan: anti-slop checks, a verifier, lean tests
-Spec: docs/work/2026-12-02-anti-slop-verifier/spec.md. Approved by: dafoggo (delegated), 2026-12-02. Record: none
+Spec: docs/sdlc/2026-12-02-anti-slop-verifier/spec.md. Approved by: dafoggo (delegated), 2026-12-02. Record: none
 
 > Build role: inline (this repo's sdlc.json names no `build` provider).
 

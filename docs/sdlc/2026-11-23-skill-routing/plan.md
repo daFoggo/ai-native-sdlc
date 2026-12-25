@@ -6,7 +6,7 @@
 until that skill is loaded; lanes M and L start with a restatement.
 **Architecture:** All new logic in `guard` (`hooks/sdlc.mjs`), state in the existing per-session seen file.
 **Tech Stack:** Node ≥22.5, `node:test`.
-**Spec:** docs/work/2026-11-23-skill-routing/spec.md. Approved by: owner (delegated), 2026-11-23. Record: none
+**Spec:** docs/sdlc/2026-11-23-skill-routing/spec.md. Approved by: owner (delegated), 2026-11-23. Record: none
 
 ## Global constraints
 - No new hook events or matchers.

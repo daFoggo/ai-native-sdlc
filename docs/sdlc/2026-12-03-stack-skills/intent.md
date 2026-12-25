@@ -1,6 +1,6 @@
 # Intent: skills by stack, and proof of what was loaded
 Author: dafoggo. Status: accepted (the user delegated: "nghiên cứu kỹ để xử lý ... bản plugin tốt nhất").
-Source: the skill-inventory audit (docs/work/2026-12-03-skill-inventory) and the session's follow-up questions. Record: none.
+Source: the skill-inventory audit (docs/sdlc/2026-12-03-skill-inventory) and the session's follow-up questions. Record: none.
 
 ## Problem
 - The skill gate (0.5.17/0.5.18) works only in repos that have an sdlc.json with a `skills` map. A repo not yet

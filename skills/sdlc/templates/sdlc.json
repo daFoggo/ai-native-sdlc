@@ -38,7 +38,7 @@
     "<auth, money, migrations>"
   ],
   "secrets": true,
-  "artifacts": "docs/work",
+  "artifacts": "docs/sdlc",
   "debt": "docs/debt.md",
   "providers": {},
   "skills": [

@@ -1,6 +1,6 @@
 # Closing the loop (playbook, Stage 6). A deterministic script (no model) watches one metric with a rolling
 # baseline; when a band is breached, the tier says what the agent may do. Whatever it finds is written as
-# docs/work/<date>-<slug>/spec.md with Source: the breach and its evidence, and goes through the sdlc lanes.
+# docs/sdlc/<date>-<slug>/spec.md with Source: the breach and its evidence, and goes through the sdlc lanes.
 metric: ci_test_failure_rate        # or post-deploy 5xx rate, PR cycle time
 baseline: rolling_30d
 rules: western_electric             # catches slow drift as well as spikes

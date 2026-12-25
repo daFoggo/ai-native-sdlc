@@ -74,7 +74,7 @@ findings. A fourth round is not allowed: anything still open goes to you with th
 use another skill, set in `providers`. The defaults are `superpowers:brainstorming` for intent and spec,
 `superpowers:writing-plans` for the plan, and `superpowers:systematic-debugging` for bugs.
 
-[docs/workflow.html](docs/workflow.html) draws the whole process: open it in a browser.
+[docs/sdlcflow.html](docs/sdlcflow.html) draws the whole process: open it in a browser.
 
 ### Hand over a big goal
 
@@ -116,7 +116,7 @@ machine-only overrides: its lists are appended and its other values replace the 
 | `providers` | object | The skill for each role: `intent`, `spec`, `plan`, `build`, `style`, `review`, `debug`, `ui-new`. The defaults are in the [sdlc skill](skills/sdlc/SKILL.md). |
 | `models` | object | A model (`opus`, `sonnet`, `haiku`, `fable`) per subagent type. A `sdlc:reviewer` entry replaces the round-based choice. |
 | `scopedReviewLines` | number | A scoped round with at most this many changed code lines runs on Sonnet. Default 60; `0` makes every round Opus. |
-| `artifacts` | folder | Where lane L artifacts go. Default `docs/work`. |
+| `artifacts` | folder | Where lane L artifacts go. Default `docs/sdlc`. |
 | `debt` | file | Where deferred work is listed. Default `docs/debt.md`. |
 | `pathPrepend` | folders | Added to `PATH` for checks and verify. |
 

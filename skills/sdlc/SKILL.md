@@ -43,7 +43,7 @@ only changes with no new logic. Pick the lane before building; never downgrade i
 
 ## 1. Artifacts (lane L, and the spec of a `riskyPaths` change; other lane M work keeps both in chat)
 
-In `<artifacts>/YYYY-MM-DD-<slug>/`, where `<artifacts>` is the folder sdlc.json names (`docs/work` only when it
+In `<artifacts>/YYYY-MM-DD-<slug>/`, where `<artifacts>` is the folder sdlc.json names (`docs/sdlc` only when it
 names none; the session-start line says which). Templates: [templates/](templates/); a repo's own templates in that
 folder win. When the work has a record elsewhere (a ticket, an incident), each artifact names its ID on the
 `Record:` line and the record gets the artifact's commit, so neither system is orphaned.

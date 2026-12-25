@@ -1,6 +1,6 @@
 # Friction log: sdlc 0.5.4 pilot on wattprint (from 2026-11-23)
 
-Same columns as `docs/work/*/friction.md`. Kind: plugin, superpowers, ponytail, session, repo (a repo's own sdlc.json).
+Same columns as `docs/sdlc/*/friction.md`. Kind: plugin, superpowers, ponytail, session, repo (a repo's own sdlc.json).
 Hand-written task rows live in the user's sheet; this file holds what the agent hit and fixed or proposes.
 
 | # | Kind | What happened | Cost | Proposed fix / status |

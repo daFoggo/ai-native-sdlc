@@ -10,7 +10,7 @@ one aggregate per repo key with a pure `aggregate()`, and fills `hooks/board.htm
 
 **Tech Stack:** Node ≥ 22.5, `node:test`, vanilla HTML/CSS/JS. No dependency.
 
-**Spec:** docs/work/2026-12-03-sdlc-board/spec.md
+**Spec:** docs/sdlc/2026-12-03-sdlc-board/spec.md
 
 ## Global Constraints
 - No dependency, no external request; one HTML file < 100 KB with a 2 MB trace; generation < 300 ms on 2 MB.

@@ -1,6 +1,6 @@
 # Spec: dollars, units and layout cleanup on the board
 
-Lane M (one area: cost in `hooks/sdlc.mjs`, the board page). Record: none. Approval: owner delegated the calls; research in docs/work/2026-12-03-board-redesign/research.md sections 10-11.
+Lane M (one area: cost in `hooks/sdlc.mjs`, the board page). Record: none. Approval: owner delegated the calls; research in docs/sdlc/2026-12-03-board-redesign/research.md sections 10-11.
 Base: d757eda2dcea305548497855fea3d1342c85ac3e (snapshot before this change).
 
 ## Goal

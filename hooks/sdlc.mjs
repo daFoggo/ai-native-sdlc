@@ -241,7 +241,7 @@ const LANE_L_PLAN_MS = 24 * 3600 * 1000
 /** A lane L change in progress: a `plan.md` in the artifacts folder written within the last day.
  *  shortcut: mtime stands in for "this change's plan"; read the session's own artifacts if an old plan gets touched. */
 function laneLPlan(root, config) {
-  const dir = join(root, config.artifacts ?? "docs/work")
+  const dir = join(root, config.artifacts ?? "docs/sdlc")
   let names
   try {
     names = readdirSync(dir)
@@ -927,7 +927,7 @@ function subagentResults(file, session, repo) {
 
 // ---- lessons: a mistake is written down when a review finds it, and guarded when it comes back ---------------
 
-const lessonsFile = (root, c) => join(resolve(root, c.artifacts ?? "docs/work"), "lessons.md")
+const lessonsFile = (root, c) => join(resolve(root, c.artifacts ?? "docs/sdlc"), "lessons.md")
 
 /** Mistake classes in the ledger met twice or more whose newest line names no guard that exists: [{ slug, count }].
  *  A line is: - 2026-12-25 `slug` what happened (file) | guard: path or none. The newest decides, so a class that comes back after its guard is open again. */
@@ -1177,7 +1177,7 @@ export function checkFile(abs, { rules = false, session = "nosession", agent = "
   markTouched(session, root)
   const config = loadConfig(root)
   const rel = posixRelative(root, abs)
-  if (/^(?!\.\.\/)[^/]+\/spec\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/work"), abs))) noteSpec(root, rel, session)
+  if (/^(?!\.\.\/)[^/]+\/spec\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/sdlc"), abs))) noteSpec(root, rel, session)
   const out = []
   if (rules) {
     const cards = matchingRules(root, [rel]).filter((r) => !seenOnce(session, `${agent}:${root}:${r.name}`))
@@ -1359,7 +1359,7 @@ function fingerprint(root, base, config, before) {
   const head = headOf(root)
   const paths = changedPaths(root, base, head, before)
   if (!paths.length) return null
-  const ignore = config.verifyIgnore ?? ["**/*.md", `${config.artifacts ?? "docs/work"}/**`]
+  const ignore = config.verifyIgnore ?? ["**/*.md", `${config.artifacts ?? "docs/sdlc"}/**`]
   if (paths.every((p) => matches(p, ignore))) return null // docs-only turn: the full verify waits for code
   const status = gitOut(root, "status", "--porcelain=v1", "-uall")
   const h = createHash("sha1").update(status).update(gitOut(root, "diff")).update(gitOut(root, "diff", "--cached"))
@@ -1600,7 +1600,7 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
         newly[repoKey(r)] = version // said once per plugin version
       } catch {} // a check that failed is tried again next session; it never breaks start
     }
-    return `${name} (artifacts in ${c.artifacts ?? "docs/work"}/<date>-<slug>/, debt in ${c.debt ?? "docs/debt.md"})`
+    return `${name} (artifacts in ${c.artifacts ?? "docs/sdlc"}/<date>-<slug>/, debt in ${c.debt ?? "docs/debt.md"})`
   })
   if (version && checked["routes.json"] !== version) {
     drift.push(...machineRouteProblems())

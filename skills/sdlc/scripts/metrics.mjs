@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The playbook's leading and lagging indicators that git alone can answer, for one repo.
 //   node metrics.mjs [since]     run inside the repo; since is any git date ("30 days ago", 2026-11-01)
-// Per artifact folder (docs/work/<date>-<slug>): spec → plan hours, spec commits after the first plan
+// Per artifact folder (docs/sdlc/<date>-<slug>): spec → plan hours, spec commits after the first plan
 // commit (requirements rework), plan commits after it (plan kept in step with the build). Repo-wide since `since`:
 // changes to agent instructions and rule cards (each one a mistake turned into a rule), fix commits, debt added.
 
@@ -15,8 +15,8 @@ const times = (root, path) => git(root, "log", "--format=%ct", "--", path).split
 
 function artifactsDir(root) {
   for (const c of [".agents/sdlc.json", ".claude/sdlc.json"])
-    if (existsSync(join(root, c))) return JSON.parse(readFileSync(join(root, c), "utf8")).artifacts ?? "docs/work"
-  return "docs/work"
+    if (existsSync(join(root, c))) return JSON.parse(readFileSync(join(root, c), "utf8")).artifacts ?? "docs/sdlc"
+  return "docs/sdlc"
 }
 
 /** One row per artifact folder; hours are null when a stage was never committed. */

@@ -113,7 +113,7 @@ function main() {
   // As git spells repo paths: `./docs\map/` in sdlc.json is `docs/map`.
   const gitPath = (p) => p.replaceAll("\\", "/").replace(/^(\.\/)+/, "").replace(/\/+$/, "")
   // The change's own intent/spec/plan reach the reviewer by path; inlining them here pays for them twice.
-  const artifacts = `${gitPath(String(config.artifacts ?? "docs/work"))}/`
+  const artifacts = `${gitPath(String(config.artifacts ?? "docs/sdlc"))}/`
   const docs = files.filter((f) => f.startsWith(artifacts))
   const diff = run("diff", CONTEXT, range, "--", ".", ...[...big, ...docs].map((f) => `:(exclude,literal)${f}`))
   const parts = [

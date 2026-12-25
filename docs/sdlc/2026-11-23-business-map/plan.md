@@ -3,7 +3,7 @@
 > Build role: inline. Review: the sdlc loop.
 
 **Goal:** `/business-map` produces a validated `map.json` and an HTML view; the review package lists flows a change touches.
-**Spec:** docs/work/2026-11-23-business-map/spec.md. Approved by: owner (delegated), 2026-11-23. Record: none
+**Spec:** docs/sdlc/2026-11-23-business-map/spec.md. Approved by: owner (delegated), 2026-11-23. Record: none
 Base: 12f31ac34e2c18041f00f0e67224c80bee28d5bd
 
 ## Global constraints
@@ -30,7 +30,7 @@ Base: 12f31ac34e2c18041f00f0e67224c80bee28d5bd
 - Interfaces: `touchedFlows(map, files, exists) → { touched: string[], missing: string[] }`.
 - Tests: a changed file matches its step line; `a\b.ts` evidence matches `a/b.ts`; a missing file lands in
   `missing`; end-to-end package in a temp repo with `map` set shows `## Flows touched`, without it shows none; a
-  changed file under `docs/work/` is listed, not in the diff.
+  changed file under `docs/sdlc/` is listed, not in the diff.
 
 ### Task 3: the skill and the wiring
 - Files: create `skills/business-map/SKILL.md`; modify `skills/sdlc/SKILL.md` (§1 spec line),

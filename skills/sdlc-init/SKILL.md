@@ -57,7 +57,7 @@ one runs for dozens of turns.
      types, or the affected tests) and leave the rest to `verify`. Full `verify` still runs at
      handoff and CI runs everything, which covers a test the import graph does not link to the change.
    - `artifacts` and `debt`: where this repo already keeps plans or specs and its debt or TODO list (look in docs/
-     and the history). Ask only when it has none, then use the defaults (`docs/work`, `docs/debt.md`).
+     and the history). Ask only when it has none, then use the defaults (`docs/sdlc`, `docs/debt.md`).
    - `check`: per-file checks fast enough to run after every edit (a single-file lint is ~2 s). A formatter's
      check mode and a line-length rule belong here, so they fail on the edit rather than at the end.
    - `protect` for vendored or generated paths, `denyBash` for commands the docs forbid, `approve` for the paths and

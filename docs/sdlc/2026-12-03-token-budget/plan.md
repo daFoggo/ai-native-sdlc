@@ -10,7 +10,7 @@ subagent's file; cost is summed there and traced. `board.mjs` aggregates the new
 
 **Tech Stack:** Node ESM, `node:test`, no dependencies.
 
-**Spec:** docs/work/2026-12-03-token-budget/spec.md
+**Spec:** docs/sdlc/2026-12-03-token-budget/spec.md
 
 ## Global Constraints
 

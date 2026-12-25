@@ -1,5 +1,5 @@
 # Spec: anti-slop checks, a verifier, lean tests
-Intent: docs/work/2026-12-02-anti-slop-verifier/intent.md. Status: approved (delegated by the user). Record: none.
+Intent: docs/sdlc/2026-12-02-anti-slop-verifier/intent.md. Status: approved (delegated by the user). Record: none.
 
 - **Lane:** L (sdlc-init, sdlc skill, a new agent and its shared prompt, manifests)
 - **Base:** `63719b950727ffb25a03b7916e9399577d11ce52`
