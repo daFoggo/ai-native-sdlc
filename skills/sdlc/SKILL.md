@@ -56,10 +56,21 @@ folder win. When the work has a record elsewhere (a ticket, an incident), each a
    - Each requirement names the check that proves it, at the highest public interface that reaches it (the page, the
      endpoint, the command) rather than an internal function.
    - Name the one fact the change is safe because of and prove it by running real code. A fact you could not
-     prove is written `unproven`.
+     prove is written `unproven` with the check that will settle it, or `unproven, accepted` and why it cannot be
+     tested here.
    - The shape of an outside service comes from a real response. A shape known only from its
-     published contract is written `unproven`.
+     published contract is written `unproven` the same way.
    - Auth, money or user data: say who could abuse the change and what stops them.
+
+   Then have it read once by someone who was not in the conversation, also when the user delegated the approval. On Claude
+   Code dispatch `sdlc:spec-reader`; elsewhere a fresh subagent whose instructions are
+   [references/spec-reader.md](references/spec-reader.md), on the most capable model. Give it the spec path and nothing else.
+   Check its points against the code, fix the spec, and add `## Fresh read`: how the reader understood it,
+   `Points: N, used: M`, and each unused point with its reason. In the same section list, from the conversation, where the
+   spec differs from what the user asked and what you added: the reader cannot know that. Never a second read of the same
+   spec. `Points: 0` means it found nothing, not that the spec is right. A reply with no `Points:` line did not
+   run: send it once more, then write `not run`. The approval message itself, not only the file, has a line `Understood as:` with the
+   reader's own understanding, then the differences and any `not run`: that is where the user sees a misreading.
 2. `plan.md`: files that change, order, interfaces, the test that proves each step, risks, and a **Standards**
    line per task naming the rule cards (`.claude/rules/` or `.agents/rules/`) that bind it. Role `plan`. Plans are where review loops are
    prevented: an ambiguous plan is the main cause of extra rounds. Each task is a slice that works end to end and passes its check
@@ -128,20 +139,24 @@ the `sdlc:verifier` agent; elsewhere a fresh subagent whose instructions are [re
 on a mid-tier model. Pass the spec path, the plan path when there is one, and nothing else. Every `FAIL` joins
 R1's findings in the same fix pass (a test that failed first, as for any bug). Code changed for a `FAIL` always gets a scoped
 R2, also when R1 was clean, with the failed IDs in its list of findings. Rerun the verifier beside that R2 with the same
-IDs added, and save its reports to `review.md`. A `NOT RUN` item is named in the
-handoff with its reason. The verifier is not a review round and does not count toward the three.
+IDs added, and save its reports to `review.md` as a `## Proof` table: requirement, PASS / FAIL / NOT RUN, evidence. A change
+with nothing to run has one `NOT RUN` row with the reason. The verifier is not a review round and does not count toward the three.
 
 1. **R1, full.** Dispatch the reviewer with the package path (one per repo the change touches), the spec and plan
    paths, `mode: full`, and nothing else: no summary of the change and no claims about the environment ("no CDN in
    front", "only one caller"). A claim you hand over is taken as checked; an assumption belongs in the spec's
    **Areas of concern**, where the reviewer tests it. Lane M keeps its spec in chat: unless an approved `spec.md`
-   is already saved, write its restatement and requirements as `spec.md` in the lane M folder (the one that holds `review.md`) and pass that path.
+   is already saved, write its restatement and requirements as `spec.md`, with `Status: lane M`, in the lane M folder (the one that holds `review.md`) and pass that path.
+   A reply with no `Counts:` line did not run: send it once more (the resend is not a round). If that fails too, stop and tell the
+   user the review did not happen; it is never a clean round, however good the reply reads (the Stop hook asks on Claude Code).
 2. Sort the findings yourself: **Must fix** and **Should fix** enter ONE fix pass, all together; each fix gets a
    test that failed first. A fix covers every place the finding's pattern occurs, not only the lines the reviewer
    cited, and its test covers the pattern: fixing the examples leaves the sibling for the next round. **Minor** stays out of the rounds (it never earns an R2 of its own) but is fixed, not parked: one pass after the
    loop's last round, a test first where it carries logic, each fix listed in `review.md`. Only what the user
    explicitly defers goes to the debt list. A finding you reject is a
-   ruling: `Ruling: <finding> — <why> — <cost if wrong>`. Save the report, your rulings and each repo's
+   ruling: `Ruling: <finding> — <why> — <cost if wrong>`. The why cites something the reviewer could have read (a file and
+   line, a test, a run); a reason known only from the conversation is the user's to rule on. Every counted finding has a line
+   in `review.md`: fixed, ruled or deferred. Save the report, your rulings and each repo's
    `<base>` and `Snapshot:` to `review.md` in the change's artifact folder (lane M: `<artifacts>/<date>-<slug>/`
    too, created for it), and update it after each round: a compaction keeps files, not the findings in chat.
 3. **R2, scoped.** Package the fix only: `review-package.mjs <base> --since <snapshot>`, where `<snapshot>` is the
@@ -160,7 +175,9 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 ## 4. Done
 
 - The verify command passed on the final tree (the Stop hook runs it; read its result, do not assume).
-- UI changes were opened in the running app; say what you exercised (lane L: the verifier's report, section 3).
+- UI changes were opened in the running app; say what you exercised.
+- When there is a `## Proof` table (section 3), the handoff opens with it and shows its screenshots where the host can: the
+  user judges the change by what it does, not by its code.
 - Every Minor is fixed (the pass after the loop) unless the user deferred it. Debt is only what the user deferred and
   deliberate `shortcut:` limits with their trigger; an item there is paid in a later change, never left by default.
 - In the handoff, record the review budget and rounds used, the base and snapshot IDs or committed diff,

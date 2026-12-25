@@ -25,6 +25,8 @@ default), skill routing by stack in repos with no `skills` list, and a gate on s
 | After a shell command, subagent or MCP tool | Runs the same checks on the files the tool changed, so a `sed` or a subagent cannot skip them. |
 | When the agent stops | Runs `verify` in each repo the session changed. If it fails, the agent cannot stop and must fix it, at most three times per user turn and repo. After that it only warns. On a host that does not say when a turn starts, the three count for the whole session. A tree that has not changed since the last green run, or that changed only docs, is not run again. |
 | When the agent stops after a full review that found something (Claude Code) | Holds it once to add a line per kind of mistake to `lessons.md` in the artifacts folder. A kind met twice with no guard holds it once more, for a type, a lint rule or a test that stops it. |
+| When the agent stops with a spec nobody else read, or a reviewed change with no proof | Holds it once per spec: first for a `## Fresh read` by a new agent before the user approves, later for a `## Proof` table (PASS, FAIL or NOT RUN per requirement, with evidence) in `review.md`. A `Status: lane M` spec is left alone. The proof hold is Claude Code only. |
+| When the agent stops after a reviewer reply with no `Counts:` line (Claude Code) | Holds it once per run: that review did not happen. The agent sends it once more, and tells the user if that fails too. |
 | When a reviewer is dispatched | Picks the reviewer's model from the round: Opus for the full round, Sonnet for a small scoped round. |
 
 Each refusal says why. A refusal from a repo rule quotes that rule's `reason`.
@@ -180,6 +182,7 @@ Set `SDLC_HOME` to keep `~/.sdlc` somewhere else.
 | `skills/sdlc` | The process: lanes, artifacts and their templates, the review loop, the definition of done |
 | `skills/sdlc-init` | Sets a repo up: checks, rule cards, review policy, `sdlc.json` |
 | `claude/agents/reviewer.md` | The fresh-context reviewer (Opus, read-only) |
+| `claude/agents/spec-reader.md` | Reads the spec once before it is approved: what it means, what is false, what it leaves open (Opus, read-only) |
 | `claude/agents/verifier.md` | Checks the behavior of lane L and `riskyPaths` changes through the app, API or CLI, alongside R1 (Sonnet, changes nothing) |
 | `commands/board.md` | `/sdlc:board` |
 | `commands/doctor.md` | `/sdlc:doctor` |

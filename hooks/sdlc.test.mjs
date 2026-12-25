@@ -1945,3 +1945,161 @@ test("a shell ban stays when the cd cannot work, or when the command still point
   assert.equal(kind(`cd "${other}" && npm t ${basename(kit)}-copy`), null) // another folder that starts the same
   if (process.platform === "win32") assert.equal(kind(`cd "${other}" && rm -rf ../${basename(kit).toUpperCase()}/src`), "denyBash")
 })
+
+test("spec and proof: Stop holds once for a spec nobody read, and once for a reviewed change with no proof", () => {
+  const home = homeFor()
+  const root = repo({ artifacts: "docs/work" })
+  const session = `spec-${basename(root)}`
+  const tf = join(home, `${session}.jsonl`)
+  writeFileSync(tf, "")
+  const sub = join(home, session, "subagents")
+  mkdirSync(sub, { recursive: true })
+  const agent = (id, agentType, finished, lines = []) => {
+    writeFileSync(join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType, toolUseId: id, ...(finished ? { finished } : {}) }))
+    writeFileSync(join(sub, `agent-${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n"))
+  }
+  const review = (id, spec) => {
+    const pkg = join(home, `sdlc-review-${id}-${basename(root)}.md`)
+    writeFileSync(pkg, `Repo: ${root}\n`)
+    const timestamp = new Date().toISOString()
+    agent(id, "sdlc:reviewer", true, [
+      { type: "user", timestamp, message: { role: "user", content: `mode: full\nPackage: ${pkg}\nSpec: \`${spec}\`` } },
+      { type: "assistant", timestamp, message: { id: `m${id}`, model: "claude-opus-5-6", content: [{ type: "text", text: "Counts: must=0 should=0 minor=0" }] } },
+    ])
+  }
+  const stop = () => said(home, "verify", { cwd: root, session_id: session, transcript_path: tf, stop_hook_active: false }).trim()
+  const spec = (slug, text) => {
+    mkdirSync(join(root, "docs", "work", slug), { recursive: true })
+    writeFileSync(join(root, "docs", "work", slug, "spec.md"), text)
+  }
+  const wrote = (slug, text) => {
+    spec(slug, text)
+    said(home, "check", { ...edit(root, `docs/work/${slug}/spec.md`), session_id: session })
+  }
+
+  spec("other", "# Spec\n") // on disk, not written by this session
+  assert.equal(stop(), "")
+  wrote("lane-m", "# Spec\nStatus: lane M\n")
+  assert.equal(stop(), "")
+
+  wrote("one", "# Spec\n") // no Status line: still a spec somebody approves
+  agent("read", "sdlc:spec-reader", false)
+  assert.equal(stop(), "") // the reader is still at work
+  agent("read", "sdlc:spec-reader", true)
+  assert.match(stop(), /Fresh read/)
+  assert.equal(stop(), "") // held once
+  wrote("two", "# Spec\nStatus: approved\n\n## Fresh read\nUnderstood as: x\nPoints: 2, used: 2\n")
+  assert.equal(stop(), "")
+
+  // A shell command writes one too.
+  const e = { cwd: root, session_id: session, tool_name: "Bash", tool_use_id: "sh1", tool_input: { command: "write the spec" } }
+  said(home, "guard", e)
+  spec("shell", "# Spec\n")
+  said(home, "bash", e)
+  assert.match(stop(), /shell/)
+
+  // One that was committed before this session touched it was approved long ago.
+  spec("old", "# Spec\n")
+  execFileSync("git", ["add", "docs/work/old"], { cwd: root })
+  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], { cwd: root })
+  wrote("old", "# Spec\nmore\n")
+  assert.equal(stop(), "")
+
+  review("r1", "docs/work/two/spec.md")
+  agent("v1", "sdlc:verifier", false)
+  assert.equal(stop(), "") // its proof is on the way
+  agent("v1", "sdlc:verifier", true)
+  assert.match(stop(), /## Proof/)
+  assert.equal(stop(), "")
+  spec("three", "# Spec\n\n## Fresh read\nThe reader did not run: not run.\n")
+  writeFileSync(join(root, "docs", "work", "three", "review.md"), "# Review\n\n## Proof\n| 1 | PASS |\n")
+  review("r2", join(root, "docs", "work", "three", "spec.md"))
+  review("r3", "docs/work/lane-m/spec.md")
+  assert.equal(stop(), "")
+  assert.deepEqual(events(home).filter((x) => x.ev === "lesson").map((x) => x.kind), ["spec", "spec", "proof"])
+})
+
+/** A session with fake subagents: `agent` writes one (a reply makes it finished), `stop` runs the Stop hook. */
+function session(config, parent = BASE) {
+  const home = homeFor()
+  const root = repo(config, ".claude", parent)
+  const id = `s-${basename(home)}`
+  const tf = join(home, `${id}.jsonl`)
+  writeFileSync(tf, "")
+  const sub = join(home, id, "subagents")
+  mkdirSync(sub, { recursive: true })
+  let n = 0
+  const agent = (agentType, prompt, reply) => {
+    const a = `a${++n}`
+    writeFileSync(join(sub, `agent-${a}.meta.json`), JSON.stringify({ agentType, toolUseId: a, ...(reply ? { finished: true } : {}) }))
+    writeFileSync(join(sub, `agent-${a}.jsonl`), [
+      { type: "user", timestamp: new Date(Date.now() - 5000 + n).toISOString(), message: { role: "user", content: prompt } },
+      ...(reply ? [{ type: "assistant", timestamp: new Date(Date.now() - 4000 + n).toISOString(), message: { id: `m${a}`, model: "claude-opus-5-6", content: [{ type: "text", text: reply }] } }] : []),
+    ].map((l) => JSON.stringify(l)).join("\n"))
+  }
+  const file = (rel, text) => {
+    mkdirSync(dirname(join(root, rel)), { recursive: true })
+    writeFileSync(join(root, rel), text)
+    said(home, "check", { ...edit(root, rel), session_id: id })
+  }
+  const stop = () => said(home, "verify", { cwd: root, session_id: id, transcript_path: tf, stop_hook_active: false }).trim()
+  return { root, agent, file, stop }
+}
+const CLEAN = "Verdict: ship\nCounts: must=0 should=0 minor=0"
+
+test("spec hold: only the Status line and a real result in the section count, not the words anywhere", () => {
+  const template = readFileSync(new URL("../skills/sdlc/templates/spec.md", import.meta.url), "utf8")
+  assert.match(template, /^## Fresh read/m)
+  for (const [text, held] of [
+    [template, true],
+    ["# S\nStatus: draft\n\nA saved copy has `Status: lane M`.\n", true],
+    ["# S\nStatus: draft\n\nStatus: lane M\n", true], // the first Status line decides
+    ["# S\n\n## Fresh read\n\n## Next\nPoints: 3\n", true], // the result belongs to another section
+    ["# S\n**Status:** lane M (reviewer copy)\n", false],
+    ["# S\n\n## Fresh read\nPoints: 0, used: 0.\n", false],
+    ["# S\n\n## Fresh read\n**Points:** 3\n", false],
+  ]) {
+    const s = session({})
+    s.file("docs/work/x/spec.md", text)
+    assert.equal(/nobody but its author/.test(s.stop()), held, text.slice(0, 80))
+  }
+})
+
+test("spec and proof holds: a folder with a space or parentheses, and an artifacts folder written as ./docs/work", () => {
+  const parent = join(BASE, "my repos (v1)")
+  mkdirSync(parent, { recursive: true })
+  for (const quote of ["", "`", '"']) {
+    const s = session({ artifacts: "./docs/work" }, parent)
+    s.file("docs/work/a change (2)/spec.md", "# S\n")
+    assert.match(s.stop(), /nobody but its author/)
+    const pkg = join(parent, `sdlc-review-${basename(s.root)}.md`)
+    writeFileSync(pkg, `Repo: ${s.root}\n`)
+    s.agent("sdlc:reviewer", `mode: full\nPackage: ${quote}${pkg}${quote}\nSpec: ${quote}${join(s.root, "docs/work/a change (2)/spec.md")}${quote}`, CLEAN)
+    assert.match(s.stop(), /no `## Proof`/, `quote ${quote}`)
+  }
+})
+
+test("spec and proof holds: a spec.md beside the artifacts folder is no change spec, and a path in tags is found", () => {
+  const s = session({})
+  s.file("docs/spec.md", "# Product\n")
+  s.file("spec.md", "# Product\n")
+  assert.equal(s.stop(), "")
+  s.file("docs/work/x/spec.md", "# S\n")
+  assert.match(s.stop(), /what the reader understood.*Points: N, used: M.*reason for each point not used/s)
+  s.agent("sdlc:reviewer", "mode: full\n<spec>docs/work/x/spec.md</spec>", CLEAN)
+  assert.match(s.stop(), /no `## Proof`/)
+})
+
+test("a reviewer reply with no Counts: line is no review: Stop holds once per run, not while or after a resend", () => {
+  const s = session({})
+  s.agent("sdlc:reviewer", "mode: full", "I read it and it looks fine. Verdict: ship")
+  s.agent("sdlc:reviewer", "mode: scoped", CLEAN) // a scoped round does not stand in for the full one
+  assert.match(s.stop(), /no `Counts:` line.*did not happen/s)
+  assert.equal(s.stop(), "")
+  s.agent("sdlc:reviewer", "mode: full", "Looks fine.")
+  s.agent("sdlc:reviewer", "mode: full", CLEAN)
+  assert.equal(s.stop(), "")
+  s.agent("sdlc:reviewer", "mode: full", "Looks fine.")
+  s.agent("sdlc:reviewer", "mode: full", null) // the resend is at work
+  assert.equal(s.stop(), "")
+})

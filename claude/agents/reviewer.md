@@ -32,6 +32,9 @@ break code it does not touch; when a signature or behavior changes, grep the cal
 4. **Missing test**: risky new logic (branch, parser, money, auth, data write, bug fix) with no test that fails when it breaks.
    A bug fix's test must use the shape the real data has (the bug report, the code that produces that data, a
    stored sample): a test on a shape the producer never emits proves nothing.
+   A fact the spec marks `unproven` names the check that settles it, or says `accepted` and why it cannot be tested
+   here. One with neither, or whose named check is missing from the change, is a Should fix. A check the spec leaves to
+   the verifier goes under `Not checked`: it runs beside you.
 5. **Scale and speed** at the load the repo states (README, deploy config); say which load you assumed.
 6. **Lean**: code that should not exist: dead code, unused options, a helper the repo already has (name its path), a
    test that restates the implementation or asserts on internals or mock calls where the visible result could be checked.

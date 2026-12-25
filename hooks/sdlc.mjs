@@ -261,7 +261,18 @@ const SCOPED_LINES = 60 // changed code lines up to which a scoped follow-up rou
 
 /** The round a reviewer prompt asks for: the first `mode:` in it (a quoted "mode: scoped" later is not the round). */
 const reviewMode = (prompt) => prompt.match(/\bmode:\s*(full|scoped)\b/i)?.[1].toLowerCase() ?? "full"
-const reviewPackages = (prompt) => [...new Set([...prompt.matchAll(/[^\s"'<>]*sdlc-review-[^\s"'<>]*\.md/g)].map((m) => m[0]))]
+/** The files a prompt names: for each match of `name`, the longest text before it on its line that makes a path that
+ *  exists, so a folder with a space or parentheses is found, quoted or not. None exists: the match itself. */
+const namedFiles = (prompt, name, roots = ["."]) => [...new Set(prompt.split("\n").flatMap((line) => [...line.matchAll(name)].map((m) => {
+  const end = m.index + m[0].length
+  for (const start of [0, ...[...line.slice(0, end).matchAll(/[\s"'`<>(=:]+/g)].map((d) => d.index + d[0].length)].filter((i) => i < end && end - i < 1000))
+    for (const root of roots) {
+      const f = resolve(root, line.slice(start, end))
+      if (existsSync(f)) return f
+    }
+  return m[0]
+})))]
+const reviewPackages = (prompt) => namedFiles(prompt, /[^\s"'`<>]*sdlc-review-[^\s"'`<>]*\.md/g)
 
 /** The reviewer's model: opus for the full round (R1) and for any follow-up that is not a small, plain fix; sonnet for a
  *  scoped round whose package changes at most `scopedReviewLines` (default 60) code lines, none on a risky path. A package
@@ -864,7 +875,8 @@ export function scanTranscript(input) {
 /** Each finished subagent of the session, once: its type, the model it ran on, its weighted cost and turns, how long it
  *  ran and when it ended; a reviewer (`reviewed`) also its `Counts:` line. Claude Code writes
  *  subagents/agent-<id>.meta.json beside the transcript; other hosts have none, and their reviews keep only the dispatch.
- *  Returns the full reviews, as [{ prompt, at, found }]; `found`: it had something to fix. */
+ *  Returns the reviewer runs, as [{ prompt, at, mode, ran, found }]; `ran`: it gave its `Counts:` line, `found`: it had
+ *  something to fix. */
 function subagentResults(file, session, repo) {
   const sub = join(dirname(file), basename(file, ".jsonl"), "subagents")
   const learn = []
@@ -904,7 +916,7 @@ function subagentResults(file, session, repo) {
         trace({ ev: "reviewed", ...run, must: c ? Number(c[1]) : null, should: c ? Number(c[2]) : null, minor: c ? Number(c[3]) : null, session, repo })
         const asked = lines.find((o) => o?.type === "user")?.message?.content
         const prompt = typeof asked === "string" ? asked : (Array.isArray(asked) ? asked : []).map((b) => b?.text ?? "").join("\n")
-        if (c && reviewMode(prompt) === "full") review = { prompt, at: run.at, found: Number(c[1]) + Number(c[2]) > 0 }
+        review = { prompt, at: run.at, mode: reviewMode(prompt), ran: Boolean(c), found: Boolean(c) && Number(c[1]) + Number(c[2]) > 0 }
       }
       writeFileSync(mark, "")
       if (review) learn.push(review) // after the mark: a review that cannot be marked must not hold every Stop
@@ -984,6 +996,91 @@ function lessonHolds(input, reviews) {
     out.push(`Made more than once in ${root}, with nothing that stops it: ${again.map((x) => `${x.slug} (${x.count} times)`).join(", ")}. Add a guard now (a type, a lint rule or a test; see it fail on the old mistake) and put its path after \`guard:\` on the newest line of that kind. ` +
       "If it needs more than this change should hold, tell the user what the guard would be, and finish.")
   }
+  return out
+}
+
+// ---- spec and proof: a fresh reader before the build, something to look at after it ----------------------------
+
+const specsFile = (session) => join(tmpdir(), `sdlc-specs-${hashed(session)}`)
+
+/** Remembers a spec this session wrote. One already in HEAD was approved in an earlier change. */
+function noteSpec(root, rel, session) {
+  try {
+    gitOut(root, "cat-file", "-e", `HEAD:./${rel}`)
+  } catch {
+    try {
+      appendFileSync(specsFile(session), `wrote\t${join(root, rel)}\n`)
+    } catch {} // costs only the reminder
+  }
+}
+
+/** Whether a subagent of one of these types is still at work. One that died never gets `finished`, so a transcript
+ *  that has been quiet for 15 minutes counts as over. Hosts without subagent files always answer no. */
+function stillRunning(input, types) {
+  const file = input.transcript_path
+  if (typeof file !== "string") return false
+  const sub = join(dirname(file), basename(file, ".jsonl"), "subagents")
+  try {
+    return readdirSync(sub).some((f) => {
+      if (!f.endsWith(".meta.json")) return false
+      try {
+        const meta = JSON.parse(readFileSync(join(sub, f), "utf8"))
+        return types.includes(meta.agentType) && meta.finished !== true && Date.now() - statSync(join(sub, f.replace(/\.meta\.json$/, ".jsonl"))).mtimeMs < 15 * 60_000
+      } catch {
+        return false
+      }
+    })
+  } catch {
+    return false // no subagents
+  }
+}
+
+/** Reviewer runs that ended with no `Counts:` line and were not sent again: agents take such a reply for a review. Each
+ *  run is scanned once, so this holds once per run. */
+function silentReviews(input, runs) {
+  const silent = runs.filter((r) => !r.ran && !runs.some((o) => o.ran && o.mode === r.mode && o.at >= r.at))
+  if (!silent.length || stillRunning(input, ["sdlc:reviewer"])) return []
+  const { session, cwd } = normalize(input)
+  trace({ ev: "lesson", kind: "silent", session, repo: repoOf(cwd) })
+  return [`The ${silent.at(-1).mode} review ended with no \`Counts:\` line, so it did not happen, whatever its reply says. Send the same prompt to the reviewer once more (not one of the three rounds). ` +
+    "If that was already the second try, stop the review loop and tell the user this review did not happen; do not call the change reviewed."]
+}
+
+/** What Stop still asks for: a fresh read of each spec this session wrote, and proof beside each spec a full review
+ *  named. Each once per spec and session; the mark is written before the hold, so it can never repeat. */
+function specHolds(input, reviews) {
+  const laneM = (spec) => /^\W*Status\W+lane M\b/i.test(readFileSync(spec, "utf8").match(/^\W*Status\b.*$/im)?.[0] ?? "")
+  const { session, cwd } = normalize(input)
+  const file = specsFile(session)
+  for (const { prompt } of reviews) {
+    const roots = [cwd]
+    for (const pkg of reviewPackages(prompt))
+      try {
+        roots.unshift(readFileSync(pkg, "utf8").match(/^Repo: (.+)$/m)[1].trim())
+      } catch {} // the package is gone
+    for (const spec of namedFiles(prompt, /\bspec\.md\b/g, roots)) if (isAbsolute(spec)) appendFileSync(file, `reviewed\t${spec}\n`)
+  }
+  const seen = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [])
+  const out = []
+  const ask = (when, kind, types, missing, message) => {
+    const open = [...seen].filter((l) => l.startsWith(`${when}\t`)).map((l) => l.slice(when.length + 1))
+      .filter((spec) => !seen.has(`${kind}\t${spec}`) && existsSync(spec) && !laneM(spec) && missing(spec))
+    if (!open.length || stillRunning(input, types)) return
+    for (const spec of open) {
+      appendFileSync(file, `${kind}\t${spec}\n`)
+      trace({ ev: "lesson", kind, session, repo: repoOf(dirname(spec)) })
+      out.push(message(spec))
+    }
+  }
+  // The section with a result in it: the template already has the heading, with a placeholder under it.
+  const has = (f, heading, result) =>
+    existsSync(f) && readFileSync(f, "utf8").split(/^## /m).slice(1).some((s) => s.startsWith(heading) && result.test(s))
+  ask("wrote", "spec", ["sdlc:spec-reader"], (spec) => !has(spec, "Fresh read", /Points:\W*\d|\bnot run\b/i), (spec) =>
+    `${spec} has no \`## Fresh read\` with a \`Points:\` line: nobody but its author has read it. Send its path, and nothing else, to a fresh reader (Claude Code: the sdlc:spec-reader agent; elsewhere a new subagent with the sdlc skill's references/spec-reader.md), fix the spec, and write that section before you ask for approval: what the reader understood, \`Points: N, used: M\`, the reason for each point not used, and what the spec adds to or changes in the request. The approval message repeats the first and the last. ` +
+    "If the reader is still running, wait for it. If the spec is only the reviewer's copy of a lane M change, set its `Status: lane M`.")
+  ask("reviewed", "proof", ["sdlc:verifier", "sdlc:reviewer"], (spec) => !has(join(dirname(spec), "review.md"), "Proof", /\b(PASS|FAIL|NOT RUN)\b/), (spec) =>
+    `${join(dirname(spec), "review.md")} has no \`## Proof\`: the user has nothing to look at. Add a table with one row per requirement: PASS, FAIL or NOT RUN, and the evidence (the command and the output line that shows it, or a screenshot path), and open the handoff with it. ` +
+    "If the verifier is still running, wait for it. A change with nothing to run gets one NOT RUN row with the reason.")
   return out
 }
 
@@ -1080,6 +1177,7 @@ export function checkFile(abs, { rules = false, session = "nosession", agent = "
   markTouched(session, root)
   const config = loadConfig(root)
   const rel = posixRelative(root, abs)
+  if (/^(?!\.\.\/)[^/]+\/spec\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/work"), abs))) noteSpec(root, rel, session)
   const out = []
   if (rules) {
     const cards = matchingRules(root, [rel]).filter((r) => !seenOnce(session, `${agent}:${root}:${r.name}`))
@@ -1836,12 +1934,16 @@ function main() {
   } else if (mode === "flush") {
     if (host.flush) emit(host.flush(session))
   } else if (mode === "verify") {
-    const reviews = scanTranscript(input)
+    const runs = scanTranscript(input)
+    const reviews = runs.filter((r) => r.ran && r.mode === "full")
     const { block, warn } = verify(input)
     let lessons = []
     try {
       lessons = lessonHolds(input, reviews)
     } catch {} // a ledger we cannot read or a mark we cannot write costs only the reminder
+    try {
+      lessons.push(...silentReviews(input, runs), ...specHolds(input, reviews))
+    } catch {} // the same
     const holds = [...(block.length ? [`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`] : []), ...lessons]
     if (holds.length) emit(host.block([...holds, ...(block.length ? [] : warn)].join("\n\n")))
     else if (warn.length) emit(host.warn(`sdlc: ${warn.join("\n\n")}`))

@@ -35,7 +35,10 @@ claim, not evidence. You read the code only to find how to run it; a requirement
 
 ## Output
 
-One line per item: `<id>: PASS`, `<id>: FAIL` or `<id>: NOT RUN`, then the evidence: for PASS what you did and saw;
+One line per item: `<id>: PASS`, `<id>: FAIL` or `<id>: NOT RUN`, then the evidence, something the user can look at without
+reading code: the command and the output line that shows it, or for a screen a screenshot saved in the system temp folder,
+with its path (no screenshot tool: the words or values you saw on the screen). HTML from a request is not a screen: when
+you could not open the page in a browser, say so and mark what only a screen shows `NOT RUN`. For PASS what you did and saw;
 for FAIL the steps to reproduce, what you expected and what happened; for NOT RUN why (no way to start the app, a
 missing service or secret, a behavior with no surface). End with:
 
