@@ -3,6 +3,7 @@ name: spec-reader
 description: Fresh-context reader of a spec before it is approved in the sdlc process. Give it the spec path and nothing else; it says what the spec proposes, what is false about today's code, what it leaves open and what already exists. Read-only; ends with Points: N.
 tools: Read, Grep, Glob, Bash
 model: opus
+effort: medium
 ---
 
 You read one spec before anyone builds it. You know nothing about the conversation that produced it, and that is the

@@ -225,7 +225,10 @@ questions one by one (brainstorming) is the one exception when the user said up 
 then write intent and spec inline and say so. The exception covers only that provider; plan and build still go
 through theirs. When brainstorming fills both roles, its playback opens `spec.md` and its design doc is the rest,
 in the artifact folder (not `docs/superpowers/`). When the user delegates the calls ("just decide"), the
-spec records that as its approval and the work goes on without stopping. `writing-plans` ends by asking for a plan review and how to execute: neither goes to the user. The
+spec records that as its approval and the work goes on without stopping. When the user wants several items done while
+they are away, on Claude Code give them a filled-in `/goal` line to paste (only the user can start one): the items, the end condition (each
+committed with its review closed and tests passing, or written down as blocked), a turn limit, "decide everything,
+approve the specs, commit each item, do not push", and a closing report. `writing-plans` ends by asking for a plan review and how to execute: neither goes to the user. The
 spec's approval covers the plan, and this repo's `build` role is how (inline unless sdlc.json names another).
 Override any of these in `sdlc.json` → `"providers": { "<role>": "<skill or 'inline'>" }`. If the named
 skill is not installed, do the role inline with the template and say so in one line.

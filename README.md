@@ -74,6 +74,23 @@ findings. A fourth round is not allowed: anything still open goes to you with th
 use another skill, set in `providers`. The defaults are `superpowers:brainstorming` for intent and spec,
 `superpowers:writing-plans` for the plan, and `superpowers:systematic-debugging` for bugs.
 
+[docs/workflow.html](docs/workflow.html) draws the whole process: open it in a browser.
+
+### Hand over a big goal
+
+To have the agent work through several items while you are away, use `/goal` from Claude Code. After each turn a small
+model checks your end condition and sends the agent back to work until it holds. The plugin has no mode of its own for
+this. Say what you want done and the agent writes the line for you to paste, or fill in this one:
+
+```text
+/goal Every item is done, each with its own commit, its review closed and the tests shown passing on the final tree; or it is written down as blocked, with the reason. Stop after 200 turns.
+Items: (1) ... (2) ... (3) ...
+I am away and will not answer. Decide everything yourself, including approving the specs. Treat each item as its own change and commit it when its review is closed. If one gets stuck, write down why and go on to the next. Do not push. End with a report of what was done, what you decided for me and what is blocked.
+```
+
+Use the auto permission mode: with permission prompts bypassed, `approve` rules do not stop anything. In the other
+modes a command under `approve` waits for you, so leave such work out of the goal. Keep the computer awake.
+
 ## `sdlc.json` reference
 
 The file lives in `.agents/` or `.claude/`, and `.agents/` wins when both exist. An `sdlc.local.json` beside it holds
@@ -181,9 +198,9 @@ Set `SDLC_HOME` to keep `~/.sdlc` somewhere else.
 |---|---|
 | `skills/sdlc` | The process: lanes, artifacts and their templates, the review loop, the definition of done |
 | `skills/sdlc-init` | Sets a repo up: checks, rule cards, review policy, `sdlc.json` |
-| `claude/agents/reviewer.md` | The fresh-context reviewer (Opus, read-only) |
-| `claude/agents/spec-reader.md` | Reads the spec once before it is approved: what it means, what is false, what it leaves open (Opus, read-only) |
-| `claude/agents/verifier.md` | Checks the behavior of lane L and `riskyPaths` changes through the app, API or CLI, alongside R1 (Sonnet, changes nothing) |
+| `claude/agents/reviewer.md` | The fresh-context reviewer (Opus at medium effort, read-only) |
+| `claude/agents/spec-reader.md` | Reads the spec once before it is approved: what it means, what is false, what it leaves open (Opus at medium effort, read-only) |
+| `claude/agents/verifier.md` | Checks the behavior of lane L and `riskyPaths` changes through the app, API or CLI, alongside R1 (Sonnet at medium effort, changes nothing) |
 | `commands/board.md` | `/sdlc:board` |
 | `commands/doctor.md` | `/sdlc:doctor` |
 | `hooks/sdlc.mjs` | Every hook and every CLI mode |

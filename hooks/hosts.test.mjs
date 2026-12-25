@@ -20,6 +20,7 @@ test("every Claude agent is its shared prompt plus frontmatter", () => {
   assert.ok(agents.includes("./claude/agents/verifier.md"))
   for (const a of agents) {
     assert.ok(existsSync(new URL(a, root)), a)
+    assert.match(read(a), /^effort: medium\r?$/m, `${a}: without an effort it runs at the session's, down to low`)
     const body = read(a).split(/^---$/m).slice(2).join("---").trim()
     assert.equal(body, read(`skills/sdlc/references/${a.split("/").pop()}`).trim(), a)
   }

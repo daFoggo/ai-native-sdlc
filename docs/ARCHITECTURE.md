@@ -27,6 +27,9 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 | **Safety** (damage that is hard to undo) | secrets, `protect`, `denyBash`, fix-mode tests | Always block, in every permission mode |
 | **Human gate** | `approve` | Ask through the host's prompt; silent when the user chose `bypassPermissions` |
 | **Skill guidance** | `skills` mappings and rule cards | The first edit of a mapped file is refused once, all unloaded skills in one message; the retry passes. Once per repo, skill and agent, and silent when that once cannot be recorded. Files written outside the file tools get the list as advice after the write. Disabled skills are omitted. A repo with no `skills` list is routed by `hooks/stacks.json` (manifest markers to skills that exist on disk, user override in `~/.agents/skills-map.json`). Every gate and load is traced to `~/.sdlc/trace.jsonl`; `sdlc.mjs trace` reports gated-but-never-loaded skills. |
+| **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending, including a dependency this machine cannot build. Files already dirty at session start do not count. |
+| **Learning** | `lessons.md` on Stop | One hold per full review that found something, unless the ledger was written after the review ended; after any full review, one per repeated class and session while its newest line names no guard that exists. Claude Code only: other hosts do not write the reviewer's result where a hook can read it. |
+| **Process** | fresh read of a spec, proof table, a review with no `Counts:` line, on Stop | One hold per spec for the fresh read, one per spec for the proof, one per silent review. The last two are Claude Code only. |
 
 **The trace (0.7.0).** Each event is one `appendFileSync` inside `trace()`, which never throws; no event adds a hook or
 a process. Every line carries `repo`, the folder name of the git root found by walking up for `.git`. Events:
@@ -35,8 +38,6 @@ blocked Stop), `review` (dispatch: mode, planned model, lines, tool_use id), `re
 `subagents/agent-<id>.meta.json` and its transcript: model as run, tokens, ms, counts), `lesson` (kind: record or guard), and `error` (the hook's own
 catch). Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both. `hooks/board.mjs` builds the board
 and is imported only by the `board` mode, so the hooks never parse it.
-| **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending, including a dependency this machine cannot build. Files already dirty at session start do not count. |
-| **Learning** | `lessons.md` on Stop | One hold per full review that found something, unless the ledger was written after the review ended; after any full review, one per repeated class and session while its newest line names no guard that exists. Claude Code only: other hosts do not write the reviewer's result where a hook can read it. |
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
 
@@ -51,6 +52,9 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
   that carries new logic is a full review of that logic (R2 of 0.6.0 found a real defect in code added after R1). The
   `review` and `reviewed` trace events, shown side by side on the board, let the owner compare the tiers' tokens and
   findings before moving the line.
+- **Each agent sets its own effort.** Without `effort` in its file, an agent on the session's model runs at the session's
+  level: in a Sonnet 5.6 session at `low` the verifier ran at `low` (2026-12-25), where that model checks its work less.
+  All three run at `medium`, the default of Opus 5.6 and Sonnet 5.6. `high` was not measured.
 - **Text the agent re-reads every session is short.** The start line, the skill and the deny reasons are budgeted
   like code: a new sentence must remove a wasted turn somewhere.
 
