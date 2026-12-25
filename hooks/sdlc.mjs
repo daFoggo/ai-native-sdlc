@@ -70,12 +70,34 @@ const matches = (rel, globs) => [globs].flat().some((g) => matchesGlob(rel, g))
 /** The repo above `dir`, or, from a folder that holds several repos, each child repo with an sdlc.json. */
 const rootsFor = (dir) => (findRoot(dir) ? [findRoot(dir)] : verifyRoots(dir))
 
+/** The folder a shell word names: unquoted, `~` expanded, and Git Bash's `/d/x` as `d:/x` on Windows. */
+function shellDir(cwd, word) {
+  const dir = word.replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, homedir())
+  return resolve(cwd, process.platform === "win32" ? dir.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : dir)
+}
+
+/** Whether a command has `name` as a whole path segment (Windows paths ignore case). */
+const names = (command, name) => {
+  const fold = (x) => (process.platform === "win32" ? x.toLowerCase() : x)
+  return fold(command).split(/[\s"'=;&|()\\/]+/).includes(fold(name))
+}
+
+/** The repos whose `denyBash` binds a command: one that starts with `cd <folder> &&` runs in that folder, so the
+ *  session's own repo has no say in it. A later move, a cd that would fail, or a command that still names one of the
+ *  session's repos keeps every repo's rules. */
+function banRoots(cwd, command = "") {
+  const m = command.match(/^\s*cd\s+(?:--\s+)?("[^"]*"|'[^']*'|[^\s;&|()]+)\s*(?:&&|;|\n)/)
+  const rest = m && command.slice(m[0].length)
+  if (!m || /\b(cd|pushd|popd)\b/.test(rest) || !statSync(shellDir(cwd, m[1]), { throwIfNoEntry: false })?.isDirectory() ||
+    rootsFor(cwd).some((root) => names(rest, basename(root)))) return shellRoots(cwd, command)
+  return shellRoots(shellDir(cwd, m[1]), rest)
+}
+
 /** rootsFor(cwd), plus every repo a shell command moves into (`cd`, `pushd`, `git -C`): the rules go where it goes. */
 function shellRoots(cwd, command = "") {
   const roots = new Set(rootsFor(cwd))
   for (const m of command.matchAll(/(?:\b(?:cd|pushd)|\bgit\s+-C)\s+(?:--\s+)?("[^"]*"|'[^']*'|[^\s;&|()]+)/g)) {
-    const dir = m[1].replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, homedir())
-    const root = findRoot(resolve(cwd, dir))
+    const root = findRoot(shellDir(cwd, m[1]))
     if (root) roots.add(root)
   }
   return [...roots]
@@ -237,18 +259,22 @@ function laneLPlan(root, config) {
 
 const SCOPED_LINES = 60 // changed code lines up to which a scoped follow-up round runs on sonnet
 
+/** The round a reviewer prompt asks for: the first `mode:` in it (a quoted "mode: scoped" later is not the round). */
+const reviewMode = (prompt) => prompt.match(/\bmode:\s*(full|scoped)\b/i)?.[1].toLowerCase() ?? "full"
+const reviewPackages = (prompt) => [...new Set([...prompt.matchAll(/[^\s"'<>]*sdlc-review-[^\s"'<>]*\.md/g)].map((m) => m[0]))]
+
 /** The reviewer's model: opus for the full round (R1) and for any follow-up that is not a small, plain fix; sonnet for a
  *  scoped round whose package changes at most `scopedReviewLines` (default 60) code lines, none on a risky path. A package
  *  that cannot be read or parsed is opus: a missed defect costs more than the round. [model, why] */
 function reviewerModel(e, roots, configs, pinned) {
   const prompt = String(e.ti.prompt ?? "")
   const limit = configs.map((c) => c.scopedReviewLines).find((n) => Number.isInteger(n) && n >= 0) ?? SCOPED_LINES
-  const mode = prompt.match(/\bmode:\s*(full|scoped)\b/i)?.[1].toLowerCase() ?? "full" // the first one: a quoted "mode: scoped" later is not the round
+  const mode = reviewMode(prompt)
   let result = ["opus", "the full round runs on opus"]
   let lines = null
   if (mode === "scoped") {
     // One package per repo the change touches: add them up, and any one that cannot be read makes the round opus.
-    const pkgs = [...new Set([...prompt.matchAll(/[^\s"'<>]*sdlc-review-[^\s"'<>]*\.md/g)].map((m) => m[0]))]
+    const pkgs = reviewPackages(prompt)
     const risky = roots.flatMap((r, i) => [configs[i].riskyPaths ?? []].flat())
     let readable = pkgs.length > 0
     let hitsRisk = false
@@ -340,7 +366,7 @@ export function guard(input, opts) {
     // From a multi-repo parent folder the command may `cd` into any child repo: apply all of theirs.
     const entries = shellRoots(e.cwd, e.command).map((root) => ({ root, config: loadConfig(root) }))
     const runCmd = runnable(e.command)
-    const ban = entries.flatMap(({ config }) => config.denyBash ?? []).find((b) => new RegExp(b.pattern).test(runCmd))
+    const ban = banRoots(e.cwd, e.command).flatMap((root) => loadConfig(root).denyBash ?? []).find((b) => new RegExp(b.pattern).test(runCmd))
     if (ban) return { decision: "deny", kind: "denyBash", reason: `Blocked by sdlc.json: ${ban.reason}` }
     for (const { root, config } of entries) {
       const gate = (config.approve ?? []).find((a) => a.pattern && new RegExp(a.pattern).test(runCmd))
@@ -442,8 +468,9 @@ function stacksAt(dir) {
   }
   return stackCache.get(key)
 }
-/** Absolute SKILL.md of a skill by name: the repo's, then the user's active skills, then the library. */
-/** `plugin:skill`: its SKILL.md in the Claude plugin cache, whatever version is installed. */
+/** A cached plugin's version folders, newest first: the cache keeps the old ones after an update. */
+const versionsOf = (dir) => readdirSync(dir).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }))
+/** `plugin:skill`: its SKILL.md in the Claude plugin cache, from the newest version that has it. */
 function pluginSkill(name) {
   const [plugin, skill] = name.split(":")
   const cache = join(userHome(), ".claude", "plugins", "cache")
@@ -453,7 +480,7 @@ function pluginSkill(name) {
   } catch {} // no plugins
   for (const market of markets) {
     try {
-      for (const v of readdirSync(join(cache, market, plugin))) {
+      for (const v of versionsOf(join(cache, market, plugin))) {
         const f = join(cache, market, plugin, v, "skills", skill, "SKILL.md")
         if (existsSync(f)) return f
       }
@@ -461,6 +488,7 @@ function pluginSkill(name) {
   }
   return null
 }
+/** Absolute SKILL.md of a skill by name: the repo's, then the user's active skills, then the library. */
 const skillPath = (dir, name) =>
   /^[\w-]+:[\w-]+$/.test(name)
     ? pluginSkill(name)
@@ -486,7 +514,7 @@ function sourcesFor(abs) {
 
 /** Skills these files map to that this agent has not loaded or been told about, per file; told about
  *  from now on when a session is given. [{ rel, root, found: [{ skill, local }] }], `local` repo-relative, absolute, or null. */
-function unloadedSkills(files, { session, agent } = {}) {
+function unloadedSkills(files, { session, agent } = {}, mark = "skill-suggested") {
   const off = new Map()
   const named = new Map()
   const out = []
@@ -502,8 +530,8 @@ function unloadedSkills(files, { session, agent } = {}) {
         const stackFile = stack ? skillPath(src.base, skill) : null
         if (stack && !stackFile) continue // a guess for a skill this machine does not have is noise
         named.get(src.key).add(skill)
-        const told = `skill-suggested:${agent}:${src.top ?? src.key}:${skill}`
-        if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) || seenOnce(session, told))) continue
+        const told = `${mark}:${agent}:${src.top ?? src.key}:${skill}`
+        if (session && (existsSync(seenFile(session, `skill:${agent}:${skill}`)) || existsSync(seenFile(session, told.replace(mark, "skill-suggested"))) || seenOnce(session, told))) continue
         // Unrecorded, it would come back on every edit: a refusal loop, or the same advice filling the context.
         if (session && !existsSync(seenFile(session, told))) continue
         const local = stackFile ?? (/^[a-z0-9_-]+$/i.test(skill)
@@ -520,6 +548,7 @@ function unloadedSkills(files, { session, agent } = {}) {
 // ---- delivery: a skill that is only named is mostly never read, so its text goes into context -----------------
 
 const DELIVER_CHARS = 9000 // under Claude's 10k hook cap and Codex's ~2,500 token spill
+const PROMPT_CHARS = 9800 // the whole prompt reply: one skill of about 9,400 characters still fits under the 10k cap
 const SESSION_CHARS = 60_000 // about 15k tokens of skill text per agent context; past it, paths only
 const FRONTMATTER = /^\uFEFF?---\r?\n[\s\S]*?\r?\n---\r?\n/
 
@@ -573,7 +602,8 @@ function deliver(items, e, via, repo, budget = DELIVER_CHARS) {
 
 /** After the fact, for files a file tool did not announce (shell, subagents, MCP) and for `suggest` (names only). */
 function skillAdvice(files, e = {}) {
-  const hits = unloadedSkills(files, e)
+  // Its own mark: advice that had to cut a text does not count for the gate, which has room for it on the next edit.
+  const hits = unloadedSkills(files, e, "skill-advised")
   if (!hits.length) return null
   const lines = hits.map(({ rel, root, found }) =>
     `- \`${rel}\` (${root}): ${found.map(({ skill, local }) => (local ? `\`${skill}\` (\`${local}\`)` : `\`${skill}\``)).join(", ")}`)
@@ -643,7 +673,7 @@ export function prompt(input) {
   const base = root ?? e.cwd
   const off = skillsOff(base)
   const names = []
-  for (const route of [...readList(ROUTES_FILE), ...readList(join(userHome(), ".sdlc", "routes.json")), ...(Array.isArray(config.routes) ? config.routes : [])]) {
+  for (const route of [...readList(ROUTES_FILE), ...readList(machineRoutes()), ...(Array.isArray(config.routes) ? config.routes : [])]) {
     if (typeof route?.when !== "string" || !Array.isArray(route.skills) || (route.repo && !root)) continue
     try {
       if (!new RegExp(route.when, "iu").test(text)) continue
@@ -663,7 +693,8 @@ export function prompt(input) {
     .slice(0, MAX_ROUTED)
     .filter((item) => !seenOnce(e.session, `routed:${e.agent}:${item.skill}`))
   if (!items.length) return null
-  return `sdlc: this request matches skills ${items.map((i) => `\`${i.skill}\``).join(", then ")}. Their text follows in reading order; apply what fits.${deliver(items, e, "prompt", base).text}`
+  const intro = `sdlc: this request matches skills ${items.map((i) => `\`${i.skill}\``).join(", then ")}. Their text follows in reading order; apply what fits.`
+  return intro + deliver(items, e, "prompt", base, PROMPT_CHARS - intro.length).text
 }
 
 // ---- trace: which skills were gated and which were actually loaded ----------------------------------
@@ -751,11 +782,11 @@ const transcriptFiles = (file) => {
 
 /** List prices in USD per million input tokens by model id prefix, longest first: [prefix, input, cache-read share, input over 100k prompt tokens].
  *  Output is 5x input for every model here, a cache write 1.25x (5 minutes) or 2x (1 hour). Source and date:
- *  platform.claude.com/docs/en/about-claude/pricing, 2026-12-03. List API price, not an invoice: no batch, fast mode or US-only uplift. */
+ *  platform.claude.com/docs/en/about-claude/pricing, 2026-12-25. List API price, not an invoice: no batch, fast mode or US-only uplift. */
 const PRICES = [
   ["claude-fable-5-2", 8, 0.025], ["claude-mythos-5-2", 8, 0.025], ["claude-fable-5-1", 10, 0.025], ["claude-mythos-5-1", 10, 0.025], ["claude-fable-5", 10, 0.1], ["claude-mythos-5", 10, 0.1],
-  ["claude-opus-5-5", 4, 0.05], ["claude-opus-5", 5, 0.1], ["claude-opus-4-1", 15, 0.1], ["claude-opus-4-2", 15, 0.1] /* the dated Opus 4 id claude-opus-4-20250514 */, ["claude-opus-4", 5, 0.1],
-  ["claude-sonnet-5-5", 2, 0.05], ["claude-sonnet-5", 2, 0.1], ["claude-sonnet-4", 3, 0.1],
+  ["claude-opus-5-6", 4, 0.05], ["claude-opus-5-5", 4, 0.05], ["claude-opus-5", 5, 0.1], ["claude-opus-4-1", 15, 0.1], ["claude-opus-4-2", 15, 0.1] /* the dated Opus 4 id claude-opus-4-20250514 */, ["claude-opus-4", 5, 0.1],
+  ["claude-sonnet-5-6", 2, 0.05], ["claude-sonnet-5-5", 2, 0.05], ["claude-sonnet-5", 2, 0.1], ["claude-sonnet-4", 3, 0.1],
   ["claude-haiku-5-5", 0.1, 0.1, 0.5], ["claude-haiku-4", 1, 0.1],
 ]
 // Claude Code writes "<synthetic>" lines (limit and auth notices) with all-zero usage: they cost nothing, and must not blank the total.
@@ -807,7 +838,7 @@ const usageLines = (text) =>
  *  Reads only what was written since the last Stop, so it costs nothing per Read and little per turn. */
 export function scanTranscript(input) {
   const file = input.transcript_path
-  if (typeof file !== "string") return
+  if (typeof file !== "string") return []
   const { session, cwd } = normalize(input)
   const repo = repoOf(cwd)
   for (const f of transcriptFiles(file)) {
@@ -827,14 +858,16 @@ export function scanTranscript(input) {
       writeFileSync(mark, String(used))
     } catch {} // a transcript we cannot read costs only the trace
   }
-  subagentResults(file, session, repo)
+  return subagentResults(file, session, repo)
 }
 
 /** Each finished subagent of the session, once: its type, the model it ran on, its weighted cost and turns, how long it
  *  ran and when it ended; a reviewer (`reviewed`) also its `Counts:` line. Claude Code writes
- *  subagents/agent-<id>.meta.json beside the transcript; other hosts have none, and their reviews keep only the dispatch. */
+ *  subagents/agent-<id>.meta.json beside the transcript; other hosts have none, and their reviews keep only the dispatch.
+ *  Returns the full reviews, as [{ prompt, at, found }]; `found`: it had something to fix. */
 function subagentResults(file, session, repo) {
   const sub = join(dirname(file), basename(file, ".jsonl"), "subagents")
+  const learn = []
   let metas = []
   try {
     metas = readdirSync(sub).filter((f) => f.endsWith(".meta.json"))
@@ -854,6 +887,7 @@ function subagentResults(file, session, repo) {
       })
       const said = lines.filter((o) => o?.type === "assistant" && o.message)
       const last = said.at(-1)?.message
+      let review = null
       if (!last) continue
       // One reply is written as one line per content block: its text is every line with the same message id.
       const reply = last.id ? said.filter((o) => o.message.id === last.id).map((o) => o.message) : [last]
@@ -868,10 +902,89 @@ function subagentResults(file, session, repo) {
       else {
         const c = text.match(/Counts:\s*must=(\d+)\s+should=(\d+)\s+minor=(\d+)/)
         trace({ ev: "reviewed", ...run, must: c ? Number(c[1]) : null, should: c ? Number(c[2]) : null, minor: c ? Number(c[3]) : null, session, repo })
+        const asked = lines.find((o) => o?.type === "user")?.message?.content
+        const prompt = typeof asked === "string" ? asked : (Array.isArray(asked) ? asked : []).map((b) => b?.text ?? "").join("\n")
+        if (c && reviewMode(prompt) === "full") review = { prompt, at: run.at, found: Number(c[1]) + Number(c[2]) > 0 }
       }
       writeFileSync(mark, "")
+      if (review) learn.push(review) // after the mark: a review that cannot be marked must not hold every Stop
     } catch {} // an unreadable reviewer costs only its line
   }
+  return learn
+}
+
+// ---- lessons: a mistake is written down when a review finds it, and guarded when it comes back ---------------
+
+const lessonsFile = (root, c) => join(resolve(root, c.artifacts ?? "docs/work"), "lessons.md")
+
+/** Mistake classes in the ledger met twice or more whose newest line names no guard that exists: [{ slug, count }].
+ *  A line is: - 2026-12-25 `slug` what happened (file) | guard: path or none. The newest decides, so a class that comes back after its guard is open again. */
+export function repeatedLessons(root, c) {
+  let text
+  try {
+    text = readFileSync(lessonsFile(root, c), "utf8")
+  } catch {
+    return [] // nothing learned here yet
+  }
+  const bySlug = new Map()
+  for (const m of text.matchAll(/^- (\d{4}-\d\d-\d\d) `([\w-]+)`(.*)$/gm)) {
+    const [, date, slug, rest] = m
+    const x = bySlug.get(slug) ?? { slug, count: 0, date: "" }
+    x.count++
+    if (date >= x.date) {
+      const guard = rest.match(/\|\s*guard:\s*`?([^\s`]+)/)?.[1].replace(/(:\d+)+$/, "")
+      Object.assign(x, { date, guarded: Boolean(guard && guard !== "none" && existsSync(join(root, guard))) })
+    }
+    bySlug.set(slug, x)
+  }
+  return [...bySlug.values()].filter((x) => x.count > 1 && !x.guarded).map(({ slug, count }) => ({ slug, count }))
+}
+
+/** What Stop still asks for so the next change does not repeat this one's mistakes: a line for a review that found
+ *  something (once per review), then a guard for a class that came back (once per class and session). */
+function lessonHolds(input, reviews) {
+  const { session } = normalize(input)
+  const out = []
+  // One line per reviewed repo, and per class already asked for. Written before the hold, so it can never repeat.
+  const file = join(tmpdir(), `sdlc-lessons-${hashed(session)}`)
+  const done = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [])
+  const note = (line) => {
+    appendFileSync(file, `${line}\n`)
+    done.add(line)
+  }
+  const roots = rootsFor(projectDir(input))
+  const unwritten = new Set()
+  for (const { prompt, at, found } of reviews) {
+    let named = []
+    for (const pkg of reviewPackages(prompt))
+      try {
+        named.push(readFileSync(pkg, "utf8").match(/^Repo: (.+)$/m)?.[1].trim())
+      } catch {} // the package is gone
+    named = named.filter(Boolean)
+    // The session's own repo stands in only when no package says which one was reviewed.
+    for (const root of named.length ? named.filter(configDir) : roots.length === 1 ? roots : []) {
+      if (!done.has(root)) note(root)
+      if (!found) continue
+      const ledger = lessonsFile(root, loadConfig(root))
+      if (!existsSync(ledger) || statSync(ledger).mtimeMs < Date.parse(at)) unwritten.add(root)
+    }
+  }
+  for (const root of unwritten) {
+    trace({ ev: "lesson", kind: "record", session, repo: repoOf(root) })
+    out.push(`The review found something to fix. Add one line per kind of mistake to ${lessonsFile(root, loadConfig(root))} (create it if missing), reusing a slug already there when it is the same kind:\n` +
+      "- YYYY-MM-DD `kind-of-mistake` what happened (file) | guard: <path of the lint rule, type or test that now stops it, or none>\n" +
+      "Skip findings you rejected; if you rejected them all, just finish.")
+  }
+  for (const root of [...done].filter((d) => !d.includes("\t") && configDir(d))) {
+    if (unwritten.has(root)) continue
+    const again = repeatedLessons(root, loadConfig(root)).filter(({ slug }) => !done.has(`${root}\t${slug}`))
+    if (!again.length) continue
+    for (const { slug } of again) note(`${root}\t${slug}`)
+    trace({ ev: "lesson", kind: "guard", session, repo: repoOf(root) })
+    out.push(`Made more than once in ${root}, with nothing that stops it: ${again.map((x) => `${x.slug} (${x.count} times)`).join(", ")}. Add a guard now (a type, a lint rule or a test; see it fail on the old mistake) and put its path after \`guard:\` on the newest line of that kind. ` +
+      "If it needs more than this change should hold, tell the user what the guard would be, and finish.")
+  }
+  return out
 }
 
 /** Skills this agent has already Read, from its own transcript's tail (the gate asks only when it is about to refuse). */
@@ -1250,7 +1363,7 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
 const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
-  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets"])
+  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets", "routes"])
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
  *  shows up before the agent trips on it. Silent (no tokens) when the config is healthy. */
@@ -1279,6 +1392,13 @@ export function configProblems(root, c, home = homedir()) {
   return out
 }
 
+/** Skills a route list names that this machine does not have: the route matches and delivers nothing. */
+const routeProblems = (dir, routes) =>
+  unique((Array.isArray(routes) ? routes : []).flatMap((r) => (Array.isArray(r?.skills) ? r.skills : [])).filter((k) => typeof k === "string" && !k.startsWith("@")))
+    .filter((k) => !skillPath(dir, k)).map((k) => `skill ${k} is not installed`)
+const machineRoutes = () => join(userHome(), ".sdlc", "routes.json")
+const machineRouteProblems = () => routeProblems(userHome(), readList(machineRoutes())).map((x) => `~/.sdlc/routes.json: ${x}`)
+
 /** What goes stale without anyone editing sdlc.json: a mapped skill that is gone, a glob left behind by moved code.
  *  Runs no command of the repo. `tests` is not checked: a repo may not have a test yet. */
 function driftProblems(root, c) {
@@ -1286,6 +1406,7 @@ function driftProblems(root, c) {
   const have = skillDirs()
   const gone = unique(skillMap(c).map((s) => bareSkill(s.skill))).filter((x) => !have.has(x) && ![".claude", ".agents"].some((d) => existsSync(join(root, d, "skills", x))))
   for (const x of gone) out.push(`skills: skill ${x} is mapped but not installed`)
+  for (const x of routeProblems(root, c.routes)) out.push(`routes: ${x}`)
   let files
   try {
     files = gitOut(root, "ls-files", "-z", "-co", "--exclude-standard").split("\0").filter(Boolean)
@@ -1314,7 +1435,7 @@ export function doctor(cwd = process.cwd()) {
   const all = [...Object.values(seen && typeof seen === "object" ? seen : {}), ...rootsFor(cwd)].map((r) => resolve(r))
   const roots = [...new Map(all.map((r) => [repoKey(r), r])).values()]
   if (!roots.length) return "No repo with an sdlc.json seen yet."
-  return roots.map((r) => {
+  return [...machineRouteProblems(), ...roots.map((r) => {
     if (!existsSync(r)) return `${basename(r)} (${r}): folder not found (moved or deleted)`
     if (!configDir(r)) return `${basename(r)} (${r}): no sdlc.json (not guarded any more)`
     try {
@@ -1325,7 +1446,7 @@ export function doctor(cwd = process.cwd()) {
     } catch (e) {
       return `${basename(r)} (${r}): sdlc.json unreadable: ${e.message}`
     }
-  }).join("\n")
+  })].join("\n")
 }
 
 export function start(input, stateFile = stateFileFor(normalize(input).session)) {
@@ -1355,6 +1476,7 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   // The paths are said up front: agents fall back to the skill's defaults when the repo set its own.
   const problems = []
   const drift = []
+  const repeats = []
   const version = pluginVersion()
   const store = loadState()
   const checked = store.checked && typeof store.checked === "object" ? store.checked : {}
@@ -1371,6 +1493,8 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
       return `${name} (sdlc.json unreadable: fix it)` // one bad repo must not drop the pointer for all
     }
     if (p.length) problems.push(`${name}: ${p.join("; ")}`)
+    const again = repeatedLessons(r, c)
+    if (again.length) repeats.push(`${name}: ${again.slice(0, 5).map((x) => `${x.slug} (${x.count} times)`).join(", ")}`)
     if (version && checked[repoKey(r)] !== version) {
       try {
         const d = driftProblems(r, c)
@@ -1380,13 +1504,18 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
     }
     return `${name} (artifacts in ${c.artifacts ?? "docs/work"}/<date>-<slug>/, debt in ${c.debt ?? "docs/debt.md"})`
   })
+  if (version && checked["routes.json"] !== version) {
+    drift.push(...machineRouteProblems())
+    newly["routes.json"] = version
+  }
   // Read again just before writing: the glob scan takes long enough for another session to have saved.
   if (Object.keys(newly).length) {
     const now = loadState()
     saveState({ ...now, checked: { ...(now.checked && typeof now.checked === "object" ? now.checked : {}), ...newly } })
   }
   const stale = drift.length ? ` sdlc doctor, first session on plugin ${version}: ${drift.join(" | ")}. Tell the user in one line; change nothing unless they ask.` : ""
-  const fix = (problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : "") + stale
+  const fix = (problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : "") + stale +
+    (repeats.length ? ` Mistakes made more than once with no guard yet (lessons.md in the artifacts folder), in ${repeats.join(" | ")}. Avoid them; when this work touches one, add its guard.` : "")
   // Lane S is spelled out here so a copy or config edit does not load the whole skill.
   const uncurated = roots.filter((r) => { try { return !skillMap(loadConfig(r)).length && loadConfig(r).stacks !== false } catch { return false } })
   return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${libraryLine()}${fix}`
@@ -1434,7 +1563,7 @@ export function skillDirs() {
   for (const d of [".claude/skills", ".agents/skills", ".agents/skills-library"]) add(join(h, d))
   const cache = join(h, ".claude", "plugins", "cache")
   try {
-    for (const m of readdirSync(cache)) for (const p of readdirSync(join(cache, m))) for (const v of readdirSync(join(cache, m, p))) add(join(cache, m, p, v, "skills"))
+    for (const m of readdirSync(cache)) for (const p of readdirSync(join(cache, m))) for (const v of versionsOf(join(cache, m, p))) add(join(cache, m, p, v, "skills"))
   } catch {} // no plugins
   return names
 }
@@ -1707,9 +1836,14 @@ function main() {
   } else if (mode === "flush") {
     if (host.flush) emit(host.flush(session))
   } else if (mode === "verify") {
-    scanTranscript(input)
+    const reviews = scanTranscript(input)
     const { block, warn } = verify(input)
-    if (block.length) emit(host.block(`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`))
+    let lessons = []
+    try {
+      lessons = lessonHolds(input, reviews)
+    } catch {} // a ledger we cannot read or a mark we cannot write costs only the reminder
+    const holds = [...(block.length ? [`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`] : []), ...lessons]
+    if (holds.length) emit(host.block([...holds, ...(block.length ? [] : warn)].join("\n\n")))
     else if (warn.length) emit(host.warn(`sdlc: ${warn.join("\n\n")}`))
   }
   if (emit.count === said && host.empty) emit(host.empty) // hosts that want JSON on every call

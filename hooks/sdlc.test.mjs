@@ -6,7 +6,7 @@ import { basename, dirname, join } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
+import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, repeatedLessons, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 
@@ -1761,4 +1761,187 @@ test("delivery: a host that sends no session id is not capped across runs", () =
   const r = routed({ skills: names.map((s) => ({ glob: `app/${s}.ts`, skill: s })) })
   for (const s of names) withSkill(r, s, `${"x".repeat(8_000)}END-CANARY`)
   for (const s of names) assert.match(reason(guard(edit(r.root, `app/${s}.ts`))), /END-CANARY/)
+})
+
+/** hook, as the text the host gets: "" when it says nothing. */
+const said = (...a) => { const r = hook(...a); return r.stdout + r.stderr } // a Stop hold goes to stderr
+
+test("a shell ban follows a leading cd: the rules of the repo the command runs in, not the session's", () => {
+  const kit = repo({ denyBash: [{ pattern: "^npm |&& npm ", reason: "pnpm only" }] })
+  const other = repo({})
+  const sh = (command) => guard({ tool_name: "Bash", tool_input: { command }, cwd: kit })?.kind ?? null
+  assert.equal(sh(`cd "${other}" && npm test`), null)
+  assert.equal(sh(`cd "${kit}" && npm test`), "denyBash")
+  assert.equal(sh(`cd "${other}" && ls && cd "${kit}" && npm test`), "denyBash") // it comes back
+  assert.equal(sh(`cd "${other}" && ls && cd - && npm test`), "denyBash")
+  assert.equal(sh(`cd "${join(other, "missing")}" && npm test`), "denyBash")
+  assert.equal(sh(`cd "${other}" || cd . && npm test`), "denyBash")
+  if (process.platform === "win32") {
+    const posix = (d) => `/${d[0].toLowerCase()}${d.slice(2).replaceAll("\\", "/")}`
+    assert.equal(sh(`cd ${posix(other)} && npm test`), null)
+    assert.equal(guard({ tool_name: "Bash", tool_input: { command: `cd ${posix(kit)} && npm test` }, cwd: other })?.kind, "denyBash")
+  }
+  // a gate on what cannot be undone keeps every repo's rule
+  const gated = repo({ approve: [{ pattern: "deploy", reason: "production" }] })
+  assert.equal(guard({ tool_name: "Bash", tool_input: { command: `cd "${other}" && deploy` }, cwd: gated })?.kind, "approve")
+})
+
+test("a plugin skill comes from the newest cached version, by number", () => {
+  const home = homeFor()
+  for (const v of ["1.0.0", "1.9.0", "1.10.0"]) {
+    const d = join(home, ".claude", "plugins", "cache", "m", "plug", v, "skills", "deep")
+    mkdirSync(d, { recursive: true })
+    writeFileSync(join(d, "SKILL.md"), `---\nname: deep\n---\nBODY ${v}\n`)
+  }
+  const root = repo({ routes: [{ when: "dig", skills: ["plug:deep"] }] })
+  const out = said(home, "prompt", { prompt: "dig here", cwd: root, session_id: `v-${basename(root)}` })
+  assert.match(out, /BODY 1\.10\.0/)
+})
+
+test("routes is a known key, and a route to a skill that is not installed is reported", () => {
+  const home = homeFor()
+  const root = repo({ routes: [{ when: "x", skills: ["gone-skill", "@debug"] }] })
+  assert.deepEqual(configProblems(root, { routes: [] }, home), [])
+  mkdirSync(join(home, ".sdlc"), { recursive: true })
+  writeFileSync(join(home, ".sdlc", "routes.json"), JSON.stringify([{ when: "y", skills: ["gone-too"] }]))
+  const first = said(home, "start", { cwd: root, session_id: `r1-${basename(root)}` })
+  assert.match(first, /routes: skill gone-skill is not installed/)
+  assert.match(first, /routes\.json: skill gone-too is not installed/)
+  assert.doesNotMatch(first, /@debug/)
+  assert.doesNotMatch(said(home, "start", { cwd: root, session_id: `r2-${basename(root)}` }), /gone-/)
+})
+
+test("a prompt-routed skill just under the host's cap is shown whole, and the whole reply stays under it", () => {
+  const home = homeFor()
+  const d = join(home, ".claude", "skills", "long")
+  mkdirSync(d, { recursive: true })
+  writeFileSync(join(d, "SKILL.md"), `---\nname: long\n---\n${"x".repeat(9364)}\n`)
+  const root = repo({ routes: [{ when: "dig", skills: ["long"] }] })
+  const text = JSON.parse(said(home, "prompt", { prompt: "dig", cwd: root, session_id: `l-${basename(root)}` })).hookSpecificOutput.additionalContext
+  assert.ok(text.includes("x".repeat(9364)), "whole")
+  assert.ok(text.length < 10_000, String(text.length))
+})
+
+test("a skill the after-write advice had to cut still holds the next edit once, with its text", () => {
+  const home = homeFor()
+  const root = repo({ skills: [{ glob: "*.ts", skill: "big" }] })
+  const d = join(root, ".claude", "skills", "big")
+  mkdirSync(d, { recursive: true })
+  writeFileSync(join(d, "SKILL.md"), `---\nname: big\n---\n${"y".repeat(12_000)}\n`)
+  writeFileSync(join(root, "a.ts"), "")
+  const e = { ...edit(root, "a.ts"), session_id: `c-${basename(root)}` }
+  assert.match(said(home, "check", e), /too long to show/)
+  assert.equal(said(home, "check", e).trim(), "") // the advice itself is said once
+  assert.ok(said(home, "guard", e).includes("y".repeat(12_000)))
+  assert.equal(said(home, "guard", e).trim(), "")
+})
+
+test("the learning loop: a review with findings holds Stop once, a repeat asks for a guard, a guard closes it", () => {
+  const home = homeFor()
+  const root = repo({ verify: "true" })
+  const session = `loop-${basename(root)}`
+  const tf = join(home, `${session}.jsonl`)
+  writeFileSync(tf, "")
+  const sub = join(home, session, "subagents")
+  mkdirSync(sub, { recursive: true })
+  const pkg = join(home, `sdlc-review-${basename(root)}.md`)
+  writeFileSync(pkg, `Repo: ${root}\nSnapshot: abc\n`)
+  let n = 0
+  const review = (mode, counts, at = Date.now() - 60_000) => {
+    const id = `r${++n}`
+    writeFileSync(join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType: "sdlc:reviewer", finished: true, toolUseId: id }))
+    writeFileSync(join(sub, `agent-${id}.jsonl`), [
+      { type: "user", timestamp: new Date(at - 1000).toISOString(), message: { role: "user", content: `mode: ${mode}\nPackage: ${pkg}\nSpec: s.md` } },
+      { type: "assistant", timestamp: new Date(at).toISOString(), message: { id: `m${id}`, model: "claude-opus-5-6", content: [{ type: "text", text: `Verdict\nCounts: ${counts}` }] } },
+    ].map((l) => JSON.stringify(l)).join("\n"))
+  }
+  const other = repo({}) // the session sits elsewhere: the package names the reviewed repo
+  const stop = () => said(home, "verify", { cwd: other, session_id: session, transcript_path: tf, stop_hook_active: false })
+  const ledger = join(root, "docs", "work", "lessons.md")
+  const write = (...lines) => {
+    mkdirSync(dirname(ledger), { recursive: true })
+    writeFileSync(ledger, `# Lessons\n\n${lines.join("\n")}\n`)
+  }
+
+  review("full", "must=0 should=0 minor=3")
+  review("scoped", "must=1 should=0 minor=0")
+  assert.equal(stop().trim(), "") // nothing to learn from minors or a recheck
+
+  review("full", "must=1 should=0 minor=0")
+  assert.match(stop(), /found something to fix.*lessons\.md/s)
+  assert.equal(stop().trim(), "") // held once, whatever the agent did
+
+  write("- 2026-12-01 `swallowed-error` catch hid it (a.ts) | guard: none")
+  review("full", "must=1 should=0 minor=0")
+  assert.equal(stop().trim(), "") // recorded after the review ended: no hold
+
+  write("- 2026-12-01 `swallowed-error` catch hid it (a.ts) | guard: none", "- 2026-12-02 `swallowed-error` again (b.ts) | guard: none")
+  assert.match(stop(), /more than once.*swallowed-error/s)
+  assert.equal(stop().trim(), "")
+  assert.match(said(home, "start", { cwd: root, session_id: `n-${session}` }), /swallowed-error \(2 times\)/)
+
+  write("- 2026-12-01 `swallowed-error` catch hid it (a.ts) | guard: none", "- 2026-12-02 `swallowed-error` again (b.ts) | guard: `lint/no-swallow.mjs`")
+  assert.match(said(home, "start", { cwd: root, session_id: `n2-${session}` }), /swallowed-error/) // the guard it names is not there
+  mkdirSync(join(root, "lint"))
+  writeFileSync(join(root, "lint", "no-swallow.mjs"), "")
+  assert.doesNotMatch(said(home, "start", { cwd: root, session_id: `n3-${session}` }), /swallowed-error/)
+  assert.deepEqual(events(home).filter((e) => e.ev === "lesson").map((e) => e.kind), ["record", "guard"])
+})
+
+test("PRICES: Opus 5.6 and Sonnet 5.6 have their own rows", () => {
+  const usd = (model) => usageCost([{ message: { id: model, model, usage: { input_tokens: 0, cache_read_input_tokens: 1_000_000, output_tokens: 0 } } }]).usd
+  assert.equal(usd("claude-opus-5-6").toFixed(2), "0.20")
+  assert.equal(usd("claude-sonnet-5-6").toFixed(2), "0.10")
+})
+
+test("lessons: the latest date decides, wherever the line sits, and a guard may carry a line number", () => {
+  const root = repo({})
+  mkdirSync(join(root, "docs", "work"), { recursive: true })
+  writeFileSync(join(root, "g.mjs"), "")
+  const open = (...lines) => {
+    writeFileSync(join(root, "docs", "work", "lessons.md"), lines.join("\n"))
+    return repeatedLessons(root, {}).map((x) => x.slug)
+  }
+  const old = (g) => `- 2026-12-01 \`x-y\` a | guard: ${g}`
+  const late = (g) => `- 2026-12-20 \`x-y\` b | guard: ${g}`
+  assert.deepEqual(open(late("g.mjs"), old("none")), [])
+  assert.deepEqual(open(late("none"), old("g.mjs")), ["x-y"])
+  assert.deepEqual(open(old("none"), late("`g.mjs:12`")), [])
+  assert.deepEqual(open(late("none"), late("g.mjs")), []) // same day: the lower line
+})
+
+test("the learning loop: a clean full review still asks for a missing guard; a repo without sdlc.json is left out", () => {
+  const home = homeFor()
+  const root = repo({})
+  const bare = mkdtempSync(join(BASE, "bare-"))
+  const run = (name, reviewed, counts) => {
+    const session = `${name}-${basename(root)}`
+    const sub = join(home, session, "subagents")
+    mkdirSync(sub, { recursive: true })
+    writeFileSync(join(home, `${session}.jsonl`), "")
+    const pkg = join(home, `sdlc-review-${session}.md`)
+    writeFileSync(pkg, `Repo: ${reviewed}\n`)
+    writeFileSync(join(sub, "agent-a.meta.json"), JSON.stringify({ agentType: "sdlc:reviewer", finished: true, toolUseId: "a" }))
+    writeFileSync(join(sub, "agent-a.jsonl"), [
+      { type: "user", message: { content: `mode: full\nPackage: ${pkg}` } },
+      { type: "assistant", timestamp: new Date().toISOString(), message: { id: "m", content: [{ type: "text", text: `Counts: ${counts}` }] } },
+    ].map((l) => JSON.stringify(l)).join("\n"))
+    return said(home, "verify", { cwd: root, session_id: session, transcript_path: join(home, `${session}.jsonl`), stop_hook_active: false })
+  }
+  assert.equal(run("bare", bare, "must=1 should=0 minor=0"), "")
+  mkdirSync(join(root, "docs", "work"), { recursive: true })
+  writeFileSync(join(root, "docs", "work", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
+  assert.match(run("clean", root, "must=0 should=0 minor=2"), /more than once.*x-y/s)
+})
+
+test("a shell ban stays when the cd cannot work, or when the command still points at the session's repo", () => {
+  const kit = repo({ denyBash: [{ pattern: "npm t|rm -rf", reason: "no" }] })
+  const other = repo({})
+  const kind = (command) => guard({ tool_name: "Bash", tool_input: { command }, cwd: kit })?.kind ?? null
+  assert.equal(kind(`cd "${join(other, ".claude", "sdlc.json")}"; npm t`), "denyBash")
+  assert.equal(kind(`cd "${other}" && rm -rf "${join(kit, "src")}"`), "denyBash")
+  assert.equal(kind(`cd "${other}" && rm -rf ../${basename(kit)}/src`), "denyBash")
+  assert.equal(kind(`cd "${other}" && npm t`), null)
+  assert.equal(kind(`cd "${other}" && npm t ${basename(kit)}-copy`), null) // another folder that starts the same
+  if (process.platform === "win32") assert.equal(kind(`cd "${other}" && rm -rf ../${basename(kit).toUpperCase()}/src`), "denyBash")
 })

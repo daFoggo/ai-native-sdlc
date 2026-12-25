@@ -32,10 +32,11 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 a process. Every line carries `repo`, the folder name of the git root found by walking up for `.git`. Events:
 `start` (plugin version), `gate`, `load`, `deny` (kind), `check` and `verify` (ms, result, and for verify whether it
 blocked Stop), `review` (dispatch: mode, planned model, lines, tool_use id), `reviewed` (the Stop scan reads
-`subagents/agent-<id>.meta.json` and its transcript: model as run, tokens, ms, counts), and `error` (the hook's own
+`subagents/agent-<id>.meta.json` and its transcript: model as run, tokens, ms, counts), `lesson` (kind: record or guard), and `error` (the hook's own
 catch). Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both. `hooks/board.mjs` builds the board
 and is imported only by the `board` mode, so the hooks never parse it.
 | **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending, including a dependency this machine cannot build. Files already dirty at session start do not count. |
+| **Learning** | `lessons.md` on Stop | One hold per full review that found something, unless the ledger was written after the review ended; after any full review, one per repeated class and session while its newest line names no guard that exists. Claude Code only: other hosts do not write the reviewer's result where a hook can read it. |
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
 

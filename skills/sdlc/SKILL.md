@@ -76,6 +76,7 @@ be read (Skill tool, or the `SKILL.md` path given). A repo without a `skills` li
 (`hooks/stacks.json`); the session-start line names those skills. `node <plugin-root>/hooks/sdlc.mjs trace` shows which
 skills were gated and which were loaded. Revisit the choice if scope changes.
 
+- Before changing code whose reason is unclear, read its history (`git log -L` or blame, then the PR or artifact it names).
 - Role `build` executes the plan; role `style` (if set) governs how code is written.
 - Tests: write the failing test first for new logic (a branch, parser, money, auth, data write) and for every bug
   fix. Copy, config and styling need none. This policy wins over any provider that says otherwise. Test behavior
@@ -172,7 +173,10 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 - Work that carries record IDs (tickets, a bug list) ends with one line per ID: its status (fixed, deferred, not
   reproduced), the commit or PR (or `uncommitted`), and how it was fixed. An ID with no line is not done. Hand the
   lines to the user; update the tracker yourself only when the user asks.
-- A mistake corrected for the second time (by a review or by the user) is made impossible in this change, at the highest
+- Each kind of mistake a review or the user corrected gets one line in `<artifacts>/lessons.md`:
+  ``- YYYY-MM-DD `kind-slug` what happened (file) | guard: <path or none>``. Reuse the slug when the kind is there already.
+  The Stop hook asks for it after a full review with findings; after a correction by the user, write it unasked.
+- A mistake corrected for the second time (its slug is in the ledger) is made impossible in this change, at the highest
   level that works: structure or types that cannot express it, then a lint or script whose message names the fix, then
   a test, and only for a judgment call a line in CLAUDE.md or AGENTS.md (nothing fails when an agent skips it). See the
   new check fail on the old mistake. When it needs more than this change should hold, propose it as the next one.
