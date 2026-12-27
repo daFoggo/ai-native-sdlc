@@ -143,3 +143,10 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 
 - `configProblems`: an in-repo folder named `..foo` counts as outside the repo; an absolute `debt`/`artifacts` on another
   Windows drive is not checked (a missed warning only).
+
+## Open after 0.13.0 (docs/sdlc/2026-12-28-review-and-reflect)
+
+- [ ] `metrics.mjs` printed only zeros on tanstart-kit after two days of work: make it useful or remove it.
+- [ ] Stop verifies only repos the session is rooted in: a second worktree edited by path is not verified.
+- [ ] The skill gate does not see files written through the shell before the write.
+- [ ] A review reads the live tree, so nothing may be edited while it runs; a review of the snapshot would free the author.

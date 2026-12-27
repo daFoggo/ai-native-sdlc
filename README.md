@@ -25,7 +25,8 @@ default), skill routing by stack in repos with no `skills` list, and a gate on s
 | After a shell command, subagent or MCP tool | Runs the same checks on the files the tool changed, so a `sed` or a subagent cannot skip them. |
 | When the agent stops | Runs `verify` in each repo the session changed. If it fails, the agent cannot stop and must fix it, at most three times per user turn and repo. After that it only warns. On a host that does not say when a turn starts, the three count for the whole session. A tree that has not changed since the last green run, or that changed only docs, is not run again. |
 | When the agent stops after a full review that found something (Claude Code) | Holds it once to add a line per kind of mistake to `lessons.md` in the artifacts folder. A kind met twice with no guard holds it once more, for a type, a lint rule or a test that stops it. |
-| When the agent stops with a spec nobody else read, or a reviewed change with no proof | Holds it once per spec: first for a `## Fresh read` by a new agent before the user approves, later for a `## Proof` table (PASS, FAIL or NOT RUN per requirement, with evidence) in `review.md`. A `Status: lane M` spec is left alone. The proof hold is Claude Code only. |
+| When the agent stops with a spec nobody else read, or a reviewed change with no proof | Holds it once per spec: first for a `## Fresh read` by a new agent before the user approves, later for a `## Proof` table (PASS, FAIL or NOT RUN per requirement, with evidence) in `review.md`, and for each PASS in it that names no command, file or link. A `Status: lane M` spec is left alone. The proof hold is Claude Code only. |
+| When the agent stops after a review that left nothing to fix (Claude Code) | Shows the agent what the user typed since the last time, so that each correction gets a line in `lessons.md`. The first message, the request, is left out. |
 | When the agent stops after a reviewer reply with no `Counts:` line (Claude Code) | Holds it once per run: that review did not happen. The agent sends it once more, and tells the user if that fails too. |
 | When a reviewer is dispatched | Picks the reviewer's model from the round: Opus for the full round, Sonnet for a small scoped round. |
 
@@ -103,7 +104,7 @@ machine-only overrides: its lists are appended and its other values replace the 
 | `verifyFast` | command | Quick check run at Stop instead of `verify`, at most 15 s. The agent still runs `verify` before handoff. |
 | `verifyTimeout` | seconds | Time limit for `verify`. Default 540. |
 | `verifyIgnore` | globs | Changes that do not need a verify run. Default `**/*.md` and the artifacts folder. |
-| `check` | `[{glob, run, cwd?, timeout?}]` | Commands run after an edit of a matching file. `{file}` in `run` becomes the file's path. Default timeout 15 s; all checks of one edit share 15 s. |
+| `check` | `[{glob, run, cwd?, timeout?}]` | Commands run after an edit of a matching file. `{file}` in `run` becomes the file's path; with `{files}` instead, the command runs once with every file the tool call changed. Default timeout 15 s; all checks of one edit share 15 s. |
 | `protect` | `[{glob, reason, via?}]` | Paths the agent may not edit. `via` is a regex of commands that may write there, such as a generator. |
 | `tests` | globs | Test files. They are read-only while fix mode is on. |
 | `denyBash` | `[{pattern, reason}]` | Shell commands the agent may not run (regex). |

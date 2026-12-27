@@ -89,6 +89,7 @@ skills were gated and which were loaded. Revisit the choice if scope changes.
 
 - Before changing code whose reason is unclear, read its history (`git log -L` or blame, then the PR or artifact it names).
 - Role `build` executes the plan; role `style` (if set) governs how code is written.
+- A new check (a lint rule, a hook, a test that guards a rule) is seen failing once on the fault it is for, then passing.
 - Tests: write the failing test first for new logic (a branch, parser, money, auth, data write) and for every bug
   fix. Copy, config and styling need none. This policy wins over any provider that says otherwise. Test behavior
   that can break: no test for a constant, a pass-through, or one that restates the implementation line by line.
@@ -139,7 +140,8 @@ the `sdlc:verifier` agent; elsewhere a fresh subagent whose instructions are [re
 on a mid-tier model. Pass the spec path, the plan path when there is one, and nothing else. Every `FAIL` joins
 R1's findings in the same fix pass (a test that failed first, as for any bug). Code changed for a `FAIL` always gets a scoped
 R2, also when R1 was clean, with the failed IDs in its list of findings. Rerun the verifier beside that R2 with the same
-IDs added, and save its reports to `review.md` as a `## Proof` table: requirement, PASS / FAIL / NOT RUN, evidence. A change
+IDs added, and save its reports to `review.md` as a `## Proof` table: requirement, PASS / FAIL / NOT RUN, evidence. A `PASS`
+names what was run and what came out (a command with its result, or a picture); Stop asks for it. A change
 with nothing to run has one `NOT RUN` row with the reason. The verifier is not a review round and does not count toward the three.
 
 1. **R1, full.** Dispatch the reviewer with the package path (one per repo the change touches), the spec and plan
@@ -151,8 +153,8 @@ with nothing to run has one `NOT RUN` row with the reason. The verifier is not a
    user the review did not happen; it is never a clean round, however good the reply reads (the Stop hook asks on Claude Code).
 2. Sort the findings yourself: **Must fix** and **Should fix** enter ONE fix pass, all together; each fix gets a
    test that failed first. A fix covers every place the finding's pattern occurs, not only the lines the reviewer
-   cited, and its test covers the pattern: fixing the examples leaves the sibling for the next round. **Minor** stays out of the rounds (it never earns an R2 of its own) but is fixed, not parked: one pass after the
-   loop's last round, a test first where it carries logic, each fix listed in `review.md`. Only what the user
+   cited, and its test covers the pattern: fixing the examples leaves the sibling for the next round. **Minor** findings
+   go into the same pass, a test first where one carries logic, each fix listed in `review.md`. Only what the user
    explicitly defers goes to the debt list. A finding you reject is a
    ruling: `Ruling: <finding> — <why> — <cost if wrong>`. The why cites something the reviewer could have read (a file and
    line, a test, a run); a reason known only from the conversation is the user's to rule on. Every counted finding has a line
@@ -161,14 +163,18 @@ with nothing to run has one `NOT RUN` row with the reason. The verifier is not a
    too, created for it), and update it after each round: a compaction keeps files, not the findings in chat.
 3. **R2, scoped.** Package the fix only: `review-package.mjs <base> --since <snapshot>`, where `<snapshot>` is the
    `Snapshot:` line of the R1 package. Dispatch with `mode: scoped`, that package and the open findings only (R1's, and the verifier's `FAIL`s).
-4. Still open after R2: one more fix pass, then **R3, scoped**, the last one, packaged `--since` the R2 snapshot.
+   Every fix pass that changes code gets one, also a pass that only fixes Minors: a fix is new code, and a fault it
+   brings is found nowhere else.
+4. The loop is done when the scoped review of the last fix pass has no Must and no Should. Its own Minors are then fixed
+   without another round, unless a fix carries new logic; at the cap such a Minor goes to the user instead. Still open after R2: one more fix pass, then **R3, scoped**, the last one, packaged `--since` the R2 snapshot.
 5. Anything open at the task's cap stops the loop: hand it to the user with your rulings. A fourth round does not
    converge; the problem is in the plan or the spec.
 
 Within the task budget, run the rounds needed. Never review the whole diff again in R2 or R3.
 
-The cap is per change. New scope that arrives after the loop has ended (a feature or bug added to the request, not
-a fix for a finding) is a new change: pick its lane, and it gets its own R1 to R3 from a new `<base>`. Say so in
+The cap is per change. New scope (a feature or bug added to the request, not a fix for a finding) is a new change, also
+when it arrives while this one is open: write it down, finish and ship this one first, unless the user wants it in here.
+Then pick its lane, and it gets its own R1 to R3 from a new `<base>`. Say so in
 one line. While the earlier change is uncommitted, ask the user to commit it first; otherwise the new `<base>`
 still holds it, and the new R1 reviews the closed change again. A fix for a finding, or for something its review missed, is never new scope and never restarts the count.
 
@@ -178,7 +184,7 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 - UI changes were opened in the running app; say what you exercised.
 - When there is a `## Proof` table (section 3), the handoff opens with it and shows its screenshots where the host can: the
   user judges the change by what it does, not by its code.
-- Every Minor is fixed (the pass after the loop) unless the user deferred it. Debt is only what the user deferred and
+- Every Minor is fixed unless the user deferred it. Debt is only what the user deferred and
   deliberate `shortcut:` limits with their trigger; an item there is paid in a later change, never left by default.
 - In the handoff, record the review budget and rounds used, the base and snapshot IDs or committed diff,
   and each verification command with its result and elapsed time when measured. Give skipped or timed-out
@@ -192,7 +198,8 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
   lines to the user; update the tracker yourself only when the user asks.
 - Each kind of mistake a review or the user corrected gets one line in `<artifacts>/lessons.md`:
   ``- YYYY-MM-DD `kind-slug` what happened (file) | guard: <path or none>``. Reuse the slug when the kind is there already.
-  The Stop hook asks for it after a full review with findings; after a correction by the user, write it unasked.
+  The Stop hook asks for it after a full review with findings. When a review closes, it shows what the user said in the
+  session: each correction there gets a line too.
 - A mistake corrected for the second time (its slug is in the ledger) is made impossible in this change, at the highest
   level that works: structure or types that cannot express it, then a lint or script whose message names the fix, then
   a test, and only for a judgment call a line in CLAUDE.md or AGENTS.md (nothing fails when an agent skips it). See the

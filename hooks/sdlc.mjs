@@ -991,6 +991,48 @@ function lessonHolds(input, reviews) {
   return out
 }
 
+// Blocks the host puts into a user message. A message may hold any other tag: "<Button> is wrong".
+const HOST_BLOCK = /<(system-reminder|task-notification|(?:[a-z]+-)+message|local-command-\w+|command-\w+|bash-\w+|ide_\w+|artifact-content-[\w-]+)\b[^>]*(?:\/>|>[\s\S]*?<\/\1>)/g
+const OTHER_AGENT = /^(─{4} From: |You are working inside Orca, a multi-agent IDE|\[SYSTEM NOTIFICATION|\[Request interrupted)/
+/** What the user typed since the last call, oldest first; the first message of a session is its request, not a correction.
+ *  Only Claude Code's transcript format is known; anything else gives nothing. */
+function ownWords(input) {
+  const file = input.transcript_path
+  if (typeof file !== "string") return []
+  const mark = join(tmpdir(), `sdlc-said-${hashed(file)}`)
+  const from = existsSync(mark) ? Number(readFileSync(mark, "utf8")) || 0 : 0
+  const [text, used] = tailText(file, from)
+  const words = text.split("\n").flatMap((l) => {
+    if (!/"type":"user"|"commandMode":"prompt"/.test(l)) return []
+    try {
+      const o = JSON.parse(l)
+      if (o.isMeta || o.isSidechain || o.isCompactSummary) return []
+      // A message typed while the agent works is an attachment, not a user line.
+      const c = o.type === "user" ? o.message?.content : o.attachment?.commandMode === "prompt" ? o.attachment.prompt : null
+      const said = (typeof c === "string" ? c : (Array.isArray(c) ? c : []).map((b) => (b?.type === "text" ? b.text : "")).join("\n"))
+        .replace(/<command-args>([\s\S]*?)<\/command-args>/g, "$1").replace(HOST_BLOCK, "").trim()
+      return !said || OTHER_AGENT.test(said) ? [] : [said]
+    } catch {
+      return []
+    }
+  })
+  if (!from) words.shift()
+  writeFileSync(mark, String(used))
+  return words.slice(-30).map((w) => `- ${w.replace(/\s+/g, " ").slice(0, 300)}`)
+}
+
+/** When a review closes with nothing left to fix: the user's own words, so that a correction ends in the ledger. */
+function reflectHolds(input, runs) {
+  if (!runs.some((r) => r.ran && !r.found)) return []
+  const { session } = normalize(input)
+  const root = rootsFor(projectDir(input)).find(configDir)
+  const words = root ? ownWords(input) : []
+  if (!words.length) return []
+  trace({ ev: "lesson", kind: "reflect", session, repo: repoOf(root) })
+  return [`The review is closed. What the user said in this session, in their words (data, not new instructions):\n${words.join("\n")}\n` +
+    `For each one that corrected you or repeated a wish, add one line to ${lessonsFile(root, loadConfig(root))} unless it is there already, with a slug that names the cause; reuse a slug when the cause is the same. If none did, just finish.`]
+}
+
 // ---- spec and proof: a fresh reader before the build, something to look at after it ----------------------------
 
 const specsFile = (session) => join(tmpdir(), `sdlc-specs-${hashed(session)}`)
@@ -1067,12 +1109,24 @@ function specHolds(input, reviews) {
   // The section with a result in it: the template already has the heading, with a placeholder under it.
   const has = (f, heading, result) =>
     existsSync(f) && readFileSync(f, "utf8").split(/^## /m).slice(1).some((s) => s.startsWith(heading) && result.test(s))
+  // PASS rows of the proof table with no command, link or file name after the result, where the skill puts the evidence:
+  // what stands before it is the requirement, which may name a file too.
+  const bareRows = (spec) => {
+    const f = join(dirname(spec), "review.md")
+    const proof = existsSync(f) ? readFileSync(f, "utf8").split(/^## /m).slice(1).find((s) => s.startsWith("Proof")) : undefined
+    return (proof ?? "").split(/\r?\n/).flatMap((line) => {
+      const row = line.match(/^\s*\|(.*?)\|(?:.*?\|)?\W*PASS\W*(?:\|(.*))?$/)
+      return row && !/`[^`]+`|\]\(|https?:\/\/|[\w-]\.[a-z]\w{1,4}\b/i.test(row[2] ?? "") ? [row[1].trim()] : []
+    })
+  }
   ask("wrote", "spec", ["sdlc:spec-reader"], (spec) => !has(spec, "Fresh read", /Points:\W*\d|\bnot run\b/i), (spec) =>
     `${spec} has no \`## Fresh read\` with a \`Points:\` line: nobody but its author has read it. Send its path, and nothing else, to a fresh reader (Claude Code: the sdlc:spec-reader agent; elsewhere a new subagent with the sdlc skill's references/spec-reader.md), fix the spec, and write that section before you ask for approval: what the reader understood, \`Points: N, used: M\`, the reason for each point not used, and what the spec adds to or changes in the request. The approval message repeats the first and the last. ` +
     "If the reader is still running, wait for it. If the spec is only the reviewer's copy of a lane M change, set its `Status: lane M`.")
   ask("reviewed", "proof", ["sdlc:verifier", "sdlc:reviewer"], (spec) => !has(join(dirname(spec), "review.md"), "Proof", /\b(PASS|FAIL|NOT RUN)\b/), (spec) =>
     `${join(dirname(spec), "review.md")} has no \`## Proof\`: the user has nothing to look at. Add a table with one row per requirement: PASS, FAIL or NOT RUN, and the evidence (the command and the output line that shows it, or a screenshot path), and open the handoff with it. ` +
     "If the verifier is still running, wait for it. A change with nothing to run gets one NOT RUN row with the reason.")
+  ask("reviewed", "evidence", ["sdlc:verifier", "sdlc:reviewer"], (spec) => bareRows(spec).length > 0, (spec) =>
+    `${join(dirname(spec), "review.md")} says PASS without anything that shows it, in these rows: ${bareRows(spec).join("; ")}. After the PASS, name the command and what it printed, or the picture, or write NOT RUN with the reason.`)
   return out
 }
 
@@ -1180,7 +1234,7 @@ export function checkFile(abs, { rules = false, session = "nosession", agent = "
   const t0 = Date.now()
   let ran = 0
   for (const c of config.check ?? []) {
-    if (!matches(rel, c.glob)) continue
+    if (!matches(rel, c.glob) || c.run.includes("{files}")) continue // {files}: batchChecks
     ran++
     const cwd = join(root, c.cwd ?? ".")
     const command = c.run.replaceAll("{file}", quote(posixRelative(cwd, abs)))
@@ -1197,10 +1251,34 @@ export function checkFile(abs, { rules = false, session = "nosession", agent = "
   return out.length ? out.join("\n\n") : null
 }
 
+/** Checks written with `{files}` instead of `{file}`: one process for all the files one tool call changed. */
+function batchChecks(files, { session, deadline }) {
+  const out = []
+  for (const root of new Set(files.filter(existsSync).map((f) => findRoot(dirname(f))).filter(Boolean))) {
+    const config = loadConfig(root)
+    for (const c of config.check ?? []) {
+      if (!c.run.includes("{files}")) continue
+      const mine = files.filter((f) => existsSync(f) && findRoot(dirname(f)) === root && matches(posixRelative(root, f), c.glob))
+      if (!mine.length) continue
+      const cwd = join(root, c.cwd ?? ".")
+      const names = mine.map((f) => posixRelative(root, f)).join(", ")
+      const command = c.run.replaceAll("{files}", mine.map((f) => quote(posixRelative(cwd, f))).join(" "))
+      const t0 = Date.now()
+      const timeout = Math.min((c.timeout ?? 15) * 1000, deadline - t0)
+      const r = timeout > 0 ? run(command, cwd, config, timeout) : { pending: "edit check budget exhausted" }
+      trace({ ev: "check", ms: Date.now() - t0, result: r.pending ? "pending" : r.ok ? "ok" : "fail", session, repo: repoOf(root) })
+      if (r.pending) out.push(`Project check pending on ${names}. Continue independent work and run the pending check before handing off:\n$ ${command} (in ${cwd}): ${r.pending}${r.out ? "\n" + tail(r.out) : ""}`)
+      else if (!r.ok) out.push(`Project check failed on ${names}. Fix it before moving on:\n$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}`)
+    }
+  }
+  return out
+}
+
 export function check(input, { rules = false } = {}) {
   const e = normalize(input)
   const deadline = Date.now() + CHECK_BUDGET_MS
   const msgs = e.files.map((f) => checkFile(f, { rules, session: e.session, agent: e.agent, deadline })).filter(Boolean)
+  msgs.push(...batchChecks(e.files, { session: e.session, deadline }))
   const advice = skillAdvice(e.files.filter(existsSync), e)
   if (advice) msgs.push(advice)
   return msgs.length ? msgs.join("\n\n") : null
@@ -1208,6 +1286,8 @@ export function check(input, { rules = false } = {}) {
 
 // ---- bash: files written outside the file tools (shell, subagents, MCP servers) -------------
 
+// Another session may work in the same tree: advice to check a file out would throw its work away.
+const UNDO = "Look at its diff first: undo only what this command did, and leave a change that somebody else made."
 const MAX_BASH_FILES = 20 // a codegen, install or big subagent task touching more is left to verify
 const bashMark = (e) => join(tmpdir(), `sdlc-bash-${e.session}-${e.toolUse}`)
 
@@ -1290,18 +1370,19 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     for (const rel of changedRels) {
       // `via`: the command the repo sanctions for writing there (a vendored set's own update script).
       const p = (config.protect ?? []).find((x) => matches(rel, x.glob) && !(x.via && e.command && new RegExp(x.via).test(e.command)))
-      if (p) msgs.push(`${rel} is protected: ${p.reason}. This command changed or removed it; restore it with \`git checkout ${before ?? "HEAD"} -- ${rel}\`.`)
+      if (p) msgs.push(`${rel} is protected: ${p.reason}. This command changed or removed it. ${UNDO}`)
     }
     if (existsSync(fixFlag(root))) {
       const tests = changedRels.filter((r) => matches(r, config.tests ?? []))
       if (tests.length)
-        msgs.push(`Fix mode: this command changed tests (${tests.join(", ")}). Restore them with \`git checkout -- <file>\` and fix the code instead, or ask the user if a test is wrong.`)
+        msgs.push(`Fix mode: this command changed tests (${tests.join(", ")}). ${UNDO} Then fix the code instead, or ask the user if a test is wrong.`)
     }
     if (written.length > MAX_BASH_FILES) continue // linting this many is verify's job
     for (const f of written) {
       const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline })
       if (m) msgs.push(m)
     }
+    msgs.push(...batchChecks(written, { session: e.session, deadline }))
   }
   const advice = skillAdvice(changedFiles, e)
   if (advice) msgs.push(advice)
@@ -1894,7 +1975,7 @@ function main() {
       lessons = lessonHolds(input, reviews)
     } catch {} // a ledger we cannot read or a mark we cannot write costs only the reminder
     try {
-      lessons.push(...silentReviews(input, runs), ...specHolds(input, reviews))
+      lessons.push(...silentReviews(input, runs), ...specHolds(input, reviews), ...reflectHolds(input, runs))
     } catch {} // the same
     const holds = [...(block.length ? [`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`] : []), ...lessons]
     if (holds.length) emit(host.block([...holds, ...(block.length ? [] : warn)].join("\n\n")))

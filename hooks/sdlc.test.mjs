@@ -1978,6 +1978,9 @@ test("spec and proof: Stop holds once for a spec nobody read, and once for a rev
   }
 
   spec("other", "# Spec\n") // on disk, not written by this session
+  // Long before it: a shell command is taken to have written what is up to a second older than itself.
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(join(root, "docs", "sdlc", "other", "spec.md"), past, past)
   assert.equal(stop(), "")
   wrote("lane-m", "# Spec\nStatus: lane M\n")
   assert.equal(stop(), "")
@@ -2012,7 +2015,7 @@ test("spec and proof: Stop holds once for a spec nobody read, and once for a rev
   assert.match(stop(), /## Proof/)
   assert.equal(stop(), "")
   spec("three", "# Spec\n\n## Fresh read\nThe reader did not run: not run.\n")
-  writeFileSync(join(root, "docs", "sdlc", "three", "review.md"), "# Review\n\n## Proof\n| 1 | PASS |\n")
+  writeFileSync(join(root, "docs", "sdlc", "three", "review.md"), "# Review\n\n## Proof\n| 1 | PASS | `npm test`: 3 pass |\n")
   review("r2", join(root, "docs", "sdlc", "three", "spec.md"))
   review("r3", "docs/sdlc/lane-m/spec.md")
   assert.equal(stop(), "")
@@ -2043,7 +2046,8 @@ function session(config, parent = BASE) {
     said(home, "check", { ...edit(root, rel), session_id: id })
   }
   const stop = () => said(home, "verify", { cwd: root, session_id: id, transcript_path: tf, stop_hook_active: false }).trim()
-  return { root, agent, file, stop }
+  const say = (line) => appendFileSync(tf, `${JSON.stringify(line)}\n`)
+  return { root, agent, file, stop, say }
 }
 const CLEAN = "Verdict: ship\nCounts: must=0 should=0 minor=0"
 
@@ -2102,4 +2106,103 @@ test("a reviewer reply with no Counts: line is no review: Stop holds once per ru
   s.agent("sdlc:reviewer", "mode: full", "Looks fine.")
   s.agent("sdlc:reviewer", "mode: full", null) // the resend is at work
   assert.equal(s.stop(), "")
+})
+
+test("a PASS in the proof table that shows nothing is held once, with its rows; a missing or honest table is not", () => {
+  const rows = (table) => {
+    const s = session({})
+    s.file("docs/sdlc/x/spec.md", "# S\n\n## Fresh read\nPoints: 1, used: 1\n")
+    s.file("docs/sdlc/x/review.md", `# R\n\n## Proof\n\n| Requirement | Result | Evidence |\n| --- | --- | --- |\n${table}\n\n## Next\n| 9 | PASS | |\n`)
+    s.agent("sdlc:reviewer", "mode: full\nSpec: docs/sdlc/x/spec.md", CLEAN)
+    return s
+  }
+  const s = rows("| 1 | PASS | `npm test`: 12 pass |\n| 2 | PASS | works |\n| 3, 4 | **PASS** | |\n| 5 | NOT RUN | no phone |\n| `{files}` runs once | PASS | works |\n| README.md lists it | PASS | |\n| 6 | `{files}` runs once | PASS | works |\n| 7 | `npm test`: 3 pass | PASS |")
+  assert.match(s.stop(), /PASS.*without.*: 2; 3, 4; `\{files\}` runs once; README\.md lists it; 6; 7\./s)
+  assert.equal(s.stop(), "")
+  assert.match(rows("| 1 | PASS | works |\r").stop(), /: 1\./) // Windows line ends
+  for (const fine of ["| 1 | PASS | http://localhost:3000/users |", "| 1 | PASS | shots/HOME.PNG |", "| 1 | a | PASS | `npm test`: 3 pass |", "| 1 | PASS | [picture](a.png) |", "| 1 | PASS | shots/home.png |", "| 1 | FAIL | broken |\n| 2 | NOT RUN | no phone |"]) assert.equal(rows(fine).stop(), "", fine)
+})
+
+test("a closed review shows the user's own words once, and nothing that others wrote", () => {
+  const s = session({})
+  const user = (content, more = {}) => s.say({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content }, ...more })
+  user("build the page")
+  s.agent("sdlc:reviewer", "mode: full", CLEAN)
+  assert.equal(s.stop(), "") // only the request
+  user([{ type: "text", text: "the button is wrong again <system-reminder>secret hint</system-reminder>" }])
+  user("a".repeat(400))
+  s.say({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt: [{ type: "text", text: "typed while it works" }] } })
+  s.say({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: "agent text" } })
+  user([{ type: "tool_result", tool_use_id: "t", content: "tool text" }])
+  user("meta text", { isMeta: true })
+  user("summary text", { isCompactSummary: true })
+  user("side text", { isSidechain: true })
+  user("<task-notification>note text</task-notification>")
+  user("──── From: worker (worker_done) ────\nmail text")
+  user("[SYSTEM NOTIFICATION - NOT USER INPUT] system text")
+  assert.equal(s.stop(), "") // no review closed since
+  s.agent("sdlc:reviewer", "mode: scoped", CLEAN)
+  const held = s.stop()
+  assert.match(held, /the button is wrong again/)
+  assert.match(held, /typed while it works/)
+  assert.match(held, /lessons\.md/)
+  assert.ok(held.includes("a".repeat(300)) && !held.includes("a".repeat(301)))
+  assert.doesNotMatch(held, /build the page|secret hint|tool text|meta text|summary text|side text|note text|system text|agent text|mail text/)
+  s.agent("sdlc:reviewer", "mode: scoped", CLEAN)
+  assert.equal(s.stop(), "") // nothing new was said
+  user("one more thing")
+  s.agent("sdlc:reviewer", "mode: scoped", "Verdict: fix\nCounts: must=1 should=0 minor=0")
+  assert.equal(s.stop(), "") // still open
+})
+
+test("a session that starts with a slash command: its argument is the request, and later words are shown", () => {
+  const s = session({})
+  const user = (content) => s.say({ type: "user", message: { role: "user", content } })
+  const command = (name, args) => user(`<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`)
+  command("clear", "")
+  command("sdlc:sdlc", "build the page")
+  user("the button is wrong again")
+  command("goal", "the menu is still wrong")
+  user("<Button> has the wrong color")
+  user([{ type: "text", text: "<ide_opened_file>The user opened a.ts</ide_opened_file>" }, { type: "text", text: "said in the editor" }])
+  user('<teammate-message teammate_id="x">mail one</teammate-message>')
+  user("<agent-message>mail two</agent-message>")
+  user("<my-button>Save</my-button> is misaligned")
+  user("You are working inside Orca, a multi-agent IDE. You are a dispatched worker.")
+  s.agent("sdlc:reviewer", "mode: full", CLEAN)
+  const held = s.stop()
+  for (const shown of ["the button is wrong again", "the menu is still wrong", "<Button> has the wrong color", "said in the editor", "<my-button>Save</my-button> is misaligned"]) assert.ok(held.includes(shown), shown)
+  assert.doesNotMatch(held, /build the page|opened a\.ts|dispatched worker|command-|mail (one|two)/)
+})
+
+test("a message about a protected file or a test does not send the agent to undo somebody else's change", () => {
+  const root = repo({ protect: [{ glob: "vendor/**", reason: "vendored" }], tests: ["**/*.test.ts"] })
+  const e = { session_id: `u${process.pid}${Date.now()}`, tool_use_id: "b1", tool_name: "Bash", tool_input: { command: "x" }, cwd: root }
+  const run = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(e), encoding: "utf8", cwd: root }).stdout
+  spawnSync("node", [SCRIPT, "fix", "on"], { cwd: root })
+  run("guard")
+  mkdirSync(join(root, "vendor"))
+  writeFileSync(join(root, "vendor/x.ts"), "b")
+  writeFileSync(join(root, "a.test.ts"), "b")
+  const text = run("bash")
+  spawnSync("node", [SCRIPT, "fix", "off"], { cwd: root })
+  assert.match(text, /vendor\/x\.ts is protected/)
+  assert.match(text, /Fix mode/)
+  assert.doesNotMatch(text, /git checkout/)
+  assert.equal(text.match(/somebody else/g).length, 2)
+})
+
+test("a check with {files} runs once for all files of one command, and names them when it fails", () => {
+  const log = "node -e \"require('fs').appendFileSync('runs.log', process.argv.slice(1).join(',') + '\\n'); process.exit(1)\""
+  const root = repo({ check: [{ glob: "**/*.ts", run: `${log} {files}` }] })
+  const e = { session_id: `f${process.pid}${Date.now()}`, tool_use_id: "b1", tool_name: "Bash", tool_input: { command: "x" }, cwd: root }
+  const run = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(e), encoding: "utf8", cwd: root }).stdout
+  run("guard")
+  writeFileSync(join(root, "a.ts"), "1")
+  writeFileSync(join(root, "b c.ts"), "1")
+  writeFileSync(join(root, "d.md"), "1")
+  assert.match(run("bash"), /check failed on a\.ts, b c\.ts/)
+  assert.equal(readFileSync(join(root, "runs.log"), "utf8"), "a.ts,b c.ts\n")
+  assert.match(check({ ...e, tool_name: "Edit", tool_input: { file_path: join(root, "a.ts") } }), /check failed on a\.ts/)
+  assert.equal(readFileSync(join(root, "runs.log"), "utf8"), "a.ts,b c.ts\na.ts\n")
 })
