@@ -90,12 +90,10 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
   findings per round and model, refusals by kind, verify and after-edit check time, hook errors, week against week, by
   repo, with up to five suggestions. New trace events (`start`, `deny`, `check`, `verify`, `reviewed`, `error`), a
   `repo` field on every line, rotation to `trace.1.jsonl`, and the reviewer's `Counts:` line. docs/sdlc/2026-12-03-sdlc-board.
+- [x] 0.12.0: the board is removed at the owner's request: less to keep in step with every change. The trace stays.
 - [x] Board redesign (docs/sdlc/2026-12-03-board-redesign): verdict chips, hero tiles with sparklines, a uPlot chart,
   four tabs, bars instead of tables. Replaces the 0.7.0 size budget (100 KB, 10 KB JS) with: HTML at most 160 KB, uPlot
   at most 54 KB, own JS at most 30 KB, own CSS at most 9 KB, zero external requests; the test in `board.test.mjs` holds it.
-- [ ] Board, later: tokens for subagents other than the reviewer; dollars for sessions and for Codex or Gemini hosts; a statusline; per-repo health; history
-  beyond the two trace files.
-- [ ] Board: findings for rounds on Codex, Gemini and Antigravity (no subagent transcript to read there).
 - [x] 0.6.2: the reviewer model follows the round: R1 and any follow-up over 60 changed code lines (or on a risky path) on opus, a smaller scoped follow-up on sonnet; `review` trace events record mode, model and lines so the tiers can be compared. Open: after ~10 reviews, compare findings per tier before moving the 60.
 - [x] 0.6.1: the hook script now runs when reached through a symlink or junction (Antigravity links its plugin folder into the Claude cache); before, `main` was skipped there and no Antigravity hook did anything.
 - [x] 0.6.0: skill routing by stack for repos without an sdlc.json `skills` list, and a skill trace with `sdlc trace`. Open: Antigravity has no Read hook (only Skill and gate events); measure the gate's follow rate from the trace after a week of use.
@@ -118,7 +116,6 @@ Must and Should findings were fixed in 0.4.0. Minor ones, kept here:
 
 - [ ] A prompt that only mentions a topic (a list of skills to keep) still fires that topic's route.
 - [ ] A Haiku subagent still ignores delivered skill text about 1 in 5; Sonnet followed 3 of 3.
-- [ ] `board: a 2 MB trace ... under 300 ms` measures wall-clock time and fails on a loaded machine (408 ms seen).
 - [ ] The 60,000-character cap is a guess: revisit with the `put in context` numbers from real sessions.
 
 ## Debt from one gate (0.9.0, docs/sdlc/2026-12-24-one-gate-shift-left)

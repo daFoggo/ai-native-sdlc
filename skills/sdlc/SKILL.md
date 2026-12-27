@@ -125,7 +125,7 @@ capable model, as does any package the hook cannot measure. On Claude Code it is
 is `opus`; the guard sets the model from the round (`mode:` and the package path in the prompt), so passing a model
 is never needed, unless sdlc.json `models` names one for it (then that wins). `scopedReviewLines` changes the 60;
 `0` makes every round opus. Each dispatch is traced (`review` event: mode, model, lines), and on Claude Code the Stop
-scan adds the reviewer's model, tokens and `Counts:` line; `node <plugin-root>/hooks/sdlc.mjs board` compares them.
+scan adds the reviewer's model, tokens and `Counts:` line.
 Elsewhere, start a fresh subagent whose instructions are
 [references/reviewer.md](references/reviewer.md), on the host's most capable model, told to change nothing;
 a host with no subagents gets the same file in a new session. Package the change first:

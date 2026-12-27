@@ -59,4 +59,4 @@ and what happens if it ships. End with:
 - `Not checked:` one line, if something mattered and you could not check it.
 - `Counts: must=N should=N minor=N` as the very last line, digits only. Full mode counts every finding; scoped mode
   counts the findings still open (NOT ADDRESSED plus new breakage in the fix). Outside-scope notes do not count. The
-  plugin's board reads this line to compare review rounds; nothing else in your reply is recorded.
+  plugin's Stop hook reads this line and records it; nothing else in your reply is recorded.

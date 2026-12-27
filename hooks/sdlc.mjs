@@ -11,7 +11,6 @@
 //   trace [--all|id]      print what skills were gated and loaded, per session (Reads of SKILL.md come from the Stop scan)
 //   skills                list installed skills that no stack map names
 //   fix on|off            mark the repo as fixing a bug: tests become read-only until `fix off`
-//   board [repo] [--open] write ~/.sdlc/board.html from the trace (hooks/board.mjs), print its path, open it on a repo
 //   suggest <file...>     print the skills the repo maps to these files
 //   flush   PostInvocation Antigravity only: hand over the check text its PostToolUse could not
 // Usage: node sdlc.mjs <mode> [host]. Hosts: claude (also Codex, which speaks the same JSON), gemini, antigravity.
@@ -19,7 +18,7 @@
 // Without one the process modes exit 0 and print nothing. Skill routing by stack (hooks/stacks.json) and the skill trace
 // (`trace` mode) work in any repo: they only suggest skills found on this machine, once per skill and session.
 
-import { execFileSync, spawn, spawnSync } from "node:child_process"
+import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs"
 import { homedir, tmpdir } from "node:os"
@@ -56,13 +55,6 @@ export function repoOf(dir) {
   } catch {
     return null
   }
-}
-
-/** Opens a file in the default app, detached. A machine with no opener just keeps the printed path.
- *  Windows uses explorer, not `cmd /c start`: cmd would split a path holding `&` or expand `%`. */
-function openFile(file) {
-  const [cmd, args] = process.platform === "win32" ? ["explorer.exe", [file]] : [process.platform === "darwin" ? "open" : "xdg-open", [file]]
-  spawn(cmd, args, { detached: true, stdio: "ignore", windowsHide: true }).on("error", () => {}).unref()
 }
 
 const matches = (rel, globs) => [globs].flat().some((g) => matchesGlob(rel, g))
@@ -411,10 +403,10 @@ export function guard(input, opts) {
   return skillGate(e, input, opts) // last, so a real block above is never hidden behind a nudge
 }
 
-export const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
+const bareSkill = (name) => String(name ?? "").split(":").pop() // `plugin:name` and `name` are one skill
 // The one reader of `skills`: a malformed entry is dropped (start reports the shape), never thrown in a hook.
 const isGlob = (g) => typeof g === "string" || (Array.isArray(g) && g.length > 0 && g.every((x) => typeof x === "string"))
-export const skillMap = (c) => (Array.isArray(c.skills) ? c.skills.filter((s) => isGlob(s?.glob) && typeof s?.skill === "string") : [])
+const skillMap = (c) => (Array.isArray(c.skills) ? c.skills.filter((s) => isGlob(s?.glob) && typeof s?.skill === "string") : [])
 
 /** Skills a Claude Code settings layer turns off (`skillOverrides: { name: "off" }`), later layers winning: a
  *  mapping to one can never be satisfied, so suggestions omit it and `start` reports it.
@@ -445,7 +437,7 @@ const readList = (f) => {
   }
 }
 /** Shipped defaults, replaced by id from the user's `~/.agents/skills-map.json` (same shape). */
-export function loadStacks() {
+function loadStacks() {
   const byId = new Map()
   for (const s of [...readList(STACKS_FILE), ...readList(join(userHome(), ".agents", "skills-map.json"))])
     if (typeof s?.id === "string" && Array.isArray(s.when) && Array.isArray(s.skills)) byId.set(s.id, s)
@@ -1101,7 +1093,7 @@ function readSkillNames(input) {
 
 /** Per session: what was gated, what was loaded and how, what was gated and never loaded. Newest session by default. */
 export function traceReport({ session, all = false } = {}) {
-  const events = readTrace().events.filter((e) => e.ev === "gate" || e.ev === "load" || e.ev === "deliver") // start, verify and the rest are the board's
+  const events = readTrace().events.filter((e) => e.ev === "gate" || e.ev === "load" || e.ev === "deliver")
   const ids = [...new Set(events.map((e) => e.session))]
   const pick = session ? [session] : all ? ids.slice(-5) : ids.slice(-1)
   if (!pick.length || !events.length) return "No skill trace yet."
@@ -1553,7 +1545,7 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   const roots = rootsFor(base)
   trace({ ev: "start", v: pluginVersion(), session: normalize(input).session, repo: repoOf(base) })
   if (roots.length) {
-    const st = loadState() // the board reads each repo's skills map from here; it never enters the trace
+    const st = loadState() // `doctor` checks every repo listed here; it never enters the trace
     saveState({ ...st, repos: { ...(st.repos && typeof st.repos === "object" ? st.repos : {}), ...Object.fromEntries(roots.map((r) => [basename(r), r])) } })
   }
   if (!roots.length) {
@@ -1631,7 +1623,7 @@ const pluginVersion = () => {
 
 // ---- state across sessions (~/.sdlc/state.json): skills seen, repos already nudged -------------------
 const stateJson = () => join(userHome(), ".sdlc", "state.json")
-export const loadState = () => {
+const loadState = () => {
   try {
     const st = JSON.parse(readFileSync(stateJson(), "utf8"))
     return st && typeof st === "object" && !Array.isArray(st) ? st : {}
@@ -1649,7 +1641,7 @@ const mappedSkills = () => new Set(loadStacks().flatMap((s) => s.skills.map((k) 
 /** Every skill the user has: active, library, and the plugins' (all versions). Names only. */
 const installedSkills = () => new Set(skillDirs().keys())
 /** Each installed skill's folder (the first one found per name). */
-export function skillDirs() {
+function skillDirs() {
   const names = new Map()
   const add = (d) => {
     try {
@@ -1667,31 +1659,6 @@ export function skillDirs() {
 }
 /** The host lists no skill from the library, so without this line an agent finds one only if it guesses to look.
  *  Said every session: the path to the catalog is the one thing it cannot work out alone. */
-/** The library's INDEX.md as skill -> every skill in its `## Section` (itself included). Empty when there is no index
- *  or it has another shape. `section.lead` is its [P1] names in index order, null when no line in the file has a tier.
- *  Feeds the skills "on hand" for a kind of work: advice, never a gate. */
-export function libraryGroups(home = userHome()) {
-  const groups = new Map()
-  let section = null
-  let tiered = false
-  try {
-    for (const l of readFileSync(join(home, ".agents", "skills-library", "INDEX.md"), "utf8").split(/\r?\n/)) {
-      if (l.startsWith("## ")) (section = []).lead = []
-      const m = section && l.match(/^- \*\*([^*]+)\*\*(?: \[(P\d)\])?/)
-      if (m) {
-        section.push(m[1])
-        if (m[2]) tiered = true
-        if (m[2] === "P1") section.lead.push(m[1])
-        groups.set(m[1], section)
-      }
-    }
-  } catch {} // no library
-  if (!tiered) for (const s of groups.values()) s.lead = null
-  return groups
-}
-/** A map entry's `also`, when it is a list of names. */
-export const alsoOf = (k) => (Array.isArray(k?.also) ? k.also.filter((x) => typeof x === "string") : [])
-
 function libraryLine() {
   const lib = join(userHome(), ".agents", "skills-library")
   try {
@@ -1868,21 +1835,6 @@ function main() {
   if (mode === "trace") {
     console.log(traceReport({ all: arg === "--all", session: arg && arg !== "--all" ? arg : undefined }))
     return
-  }
-  if (mode === "board") {
-    // `board [repo] [--open]`: the page opens on the named repo, else on the repo of the current folder
-    const args = process.argv.slice(3)
-    const repo = args.find((a) => !a.startsWith("--")) ?? repoOf(process.cwd())
-    return import("./board.mjs").then((m) => {
-      const { file, text } = m.board({ repo, withText: true })
-      console.log(`${file}\n${text}`) // the path first: scripts read line 1
-      if (args.includes("--open")) openFile(file)
-    }).catch((e) => {
-      trace({ ev: "error", mode: "board" })
-      process.stderr.write(`sdlc board failed: ${e.message}
-`)
-      process.exitCode = 1
-    })
   }
   if (mode === "fix") {
     const root = findRoot(process.cwd())

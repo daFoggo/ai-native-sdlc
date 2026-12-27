@@ -36,8 +36,7 @@ a process. Every line carries `repo`, the folder name of the git root found by w
 `start` (plugin version), `gate`, `load`, `deny` (kind), `check` and `verify` (ms, result, and for verify whether it
 blocked Stop), `review` (dispatch: mode, planned model, lines, tool_use id), `reviewed` (the Stop scan reads
 `subagents/agent-<id>.meta.json` and its transcript: model as run, tokens, ms, counts), `lesson` (kind: record or guard), and `error` (the hook's own
-catch). Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both. `hooks/board.mjs` builds the board
-and is imported only by the `board` mode, so the hooks never parse it.
+catch). Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both.
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
 
@@ -50,7 +49,7 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 - **Review depth follows the round.** R1 runs on opus. A scoped follow-up that only checks named fixes (at most 60
   changed code lines, no risky path) runs on sonnet; anything bigger or unmeasurable stays on opus, because a follow-up
   that carries new logic is a full review of that logic (R2 of 0.6.0 found a real defect in code added after R1). The
-  `review` and `reviewed` trace events, shown side by side on the board, let the owner compare the tiers' tokens and
+  `review` and `reviewed` trace events let the owner compare the tiers' tokens and
   findings before moving the line.
 - **Each agent sets its own effort.** Without `effort` in its file, an agent on the session's model runs at the session's
   level: in a Sonnet 5.6 session at `low` the verifier ran at `low` (2026-12-25), where that model checks its work less.
