@@ -197,9 +197,27 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
   reproduced), the commit or PR (or `uncommitted`), and how it was fixed. An ID with no line is not done. Hand the
   lines to the user; update the tracker yourself only when the user asks.
 - Each kind of mistake a review or the user corrected gets one line in `<artifacts>/lessons.md`:
-  ``- YYYY-MM-DD `kind-slug` what happened (file) | guard: <path or none>``. Reuse the slug when the kind is there already.
+  ``- YYYY-MM-DD `kind-slug` what happened (file) | guard: <path, upstream@branch or none>``. Reuse the slug when the kind is there already.
   The Stop hook asks for it after a full review with findings. When a review closes, it shows what the user said in the
   session: each correction there gets a line too.
+- **A fault from upstream.** Each time you write such a line (a review finding, a correction by the user, a reflect
+  round), ask whether its cause lies in a repo this one is built from: those under `upstreams` in sdlc.json, and always
+  this plugin (`daFoggo/ai-native-sdlc`), except in its own repo. If it does, do not only work around it here. Send a subagent to fix it there
+  in the same session, one per upstream, and go on here:
+  - **Where.** The upstream's own local clone: `path` from the root of this repo's main checkout, or a folder beside it
+    with the upstream's name. Check that its `origin` is that repo and that the user can write to it
+    (`gh repo view <repo> --json viewerPermission` says `WRITE`, `MAINTAIN` or `ADMIN`, or the user says so). No clone,
+    or not theirs: clone nothing, change nothing and open no issue there; report the fault with its evidence. Never edit an
+    installed copy of a plugin (`plugins/cache`, `marketplaces`).
+  - **The brief.** The evidence (what happened, the input that shows it, file and line), not your fix. The subagent makes
+    a git worktree on a new branch from the default branch, leaves the clone's own checkout alone, follows that repo's
+    instructions and sdlc lane, and commits there. What is private to this repo (names, data, secrets) stays out of those
+    commits. It sends no subagent further upstream: it reports that to you. You bring the user any approval its lane
+    needs, and dispatch its reviewer if it cannot.
+  - **After.** Wait for it before your report. The line here names the result: `guard: <upstream's name>@<branch or
+    commit>`, `none` until there is a commit. The report lists each waiting branch: repo, branch, commit, what it fixes.
+    Pushing, merging and releasing there need the user's word.
+  - A host with no subagents: put the same brief in the report, for a new session in that clone.
 - A mistake corrected for the second time (its slug is in the ledger) is made impossible in this change, at the highest
   level that works: structure or types that cannot express it, then a lint or script whose message names the fix, then
   a test, and only for a judgment call a line in CLAUDE.md or AGENTS.md (nothing fails when an agent skips it). See the
@@ -209,7 +227,7 @@ still holds it, and the new R1 reviews the closed change again. A fix for a find
 - After the report, when the user moves to an unrelated change, suggest a fresh context first (`/clear` on Claude
   Code, a new session elsewhere): the artifacts, the debt file and git carry what the next change needs, while a
   long session pays for every earlier turn again on each new one. Say it once, in one line.
-- Commit, push and merge only when the user asks. The agent never approves its own work: the PR review in CI
+- Commit, push and merge only when the user asks (one exception: the commit on an upstream's new branch, above). The agent never approves its own work: the PR review in CI
   (`templates/ci/pr-review.yml`, when the repo uses it) and a human code owner come after this loop, not instead.
 
 ## 5. Measure

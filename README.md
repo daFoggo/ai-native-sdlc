@@ -15,7 +15,8 @@ follow, from request to handoff, and checks what they do along the way:
 - **The handoff shows proof.** Large or risky changes come back with PASS, FAIL or NOT RUN for each requirement, and
   what was run to find out.
 - **Mistakes are remembered.** They are recorded in the repo, and one that comes back gets a type, a lint rule or a test
-  to stop it.
+  to stop it. When the cause is in your starter kit or in this plugin, and you have a clone you can write to, a subagent
+  fixes it there on a new branch and leaves the push to you.
 
 It runs in Claude Code, Codex, Antigravity and Gemini CLI. Claude Code has every feature; see
 [what differs on the other hosts](docs/REFERENCE.md#hosts). The process follows the

@@ -2206,3 +2206,65 @@ test("a check with {files} runs once for all files of one command, and names the
   assert.match(check({ ...e, tool_name: "Edit", tool_input: { file_path: join(root, "a.ts") } }), /check failed on a\.ts/)
   assert.equal(readFileSync(join(root, "runs.log"), "utf8"), "a.ts,b c.ts\na.ts\n")
 })
+
+test("upstreams: each lesson message names the repos this one is built from, the plugin always, a local entry last", () => {
+  const s = session({ upstreams: [{ repo: "me/kit" }, { repo: "me/base", path: "../../b" }] })
+  writeFileSync(join(s.root, ".claude", "sdlc.local.json"), JSON.stringify({ upstreams: [{ repo: "me/kit", path: "D:/src/kit" }] }))
+  const named = /me\/kit \(clone: D:\/src\/kit\), me\/base \(clone: \.\.\/\.\.\/b\), daFoggo\/ai-native-sdlc \(clone: \.\.\/ai-native-sdlc\)\..*A fault from upstream/s
+  s.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
+  const record = s.stop()
+  assert.match(record, /found something to fix/)
+  assert.match(record, named)
+  s.file("docs/sdlc/lessons.md", "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
+  const guardAsk = s.stop()
+  assert.match(guardAsk, /more than once/)
+  assert.match(guardAsk, named)
+  for (const content of ["build it", "wrong again"]) s.say({ type: "user", message: { role: "user", content } })
+  s.agent("sdlc:reviewer", "mode: scoped", CLEAN)
+  const words = s.stop()
+  assert.match(words, /wrong again/)
+  assert.match(words, named)
+
+  const plain = session({}) // no key: the plugin alone
+  plain.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
+  assert.match(plain.stop(), /built from: daFoggo\/ai-native-sdlc \(clone/)
+  const self = session({}) // the plugin's own repo has no upstream
+  self.file("hooks/sdlc.mjs", "")
+  self.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
+  const own = self.stop()
+  assert.match(own, /found something to fix/)
+  assert.doesNotMatch(own, /built from/)
+})
+
+test("upstreams: one repo written in two ways is one upstream, and the later path holds", () => {
+  for (const [first, later] of [["me/kit", "https://github.com/me/kit"], ["https://github.com/Me/kit/", "git@github.com:me/kit.git"], ["ssh://git@host/me/kit.git", " me/kit "]]) {
+    const s = session({ upstreams: [{ repo: first, path: "../old" }, { repo: later, path: "../new" }, { repo: "https://github.com/dafoggo/ai-native-sdlc", path: "../sdlc" }] })
+    s.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
+    const text = s.stop()
+    assert.deepEqual([...text.matchAll(/\(clone: (.*?)\)/g)].map((m) => m[1]), ["../new", "../sdlc"], `${first} ${later}`)
+  }
+})
+
+test("upstreams: a guard may name a branch or commit there; any other name with an @ is no guard", () => {
+  const root = repo({})
+  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
+  const c = { upstreams: [{ repo: "https://github.com/me/kit.git" }] }
+  const open = (guard) => {
+    writeFileSync(join(root, "docs", "sdlc", "lessons.md"), `- 2026-12-01 \`x-y\` a | guard: none\n- 2026-12-02 \`x-y\` b | guard: ${guard}\n`)
+    return repeatedLessons(root, c).length === 1
+  }
+  for (const g of ["kit@fix/x-y", "`kit@1a2b3c4`, not merged yet", "ai-native-sdlc@fix/x", "me/kit@fix/x-y", "Me/Kit@fix/x-y", "daFoggo/ai-native-sdlc@fix/x"]) assert.equal(open(g), false, g)
+  for (const g of ["kit@", "kit", "other@fix/x", "my-kit@fix/x", "you/kit@fix/x", "me/kit@", "none"]) assert.equal(open(g), true, g)
+})
+
+test("upstreams: a malformed entry is reported and ignored", () => {
+  const root = repo({})
+  const home = homeFor()
+  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
+  writeFileSync(join(root, "docs", "sdlc", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n")
+  assert.deepEqual(configProblems(root, { upstreams: [{ repo: "me/kit" }, { repo: "me/b", path: "../b" }] }, home), [])
+  for (const upstreams of ["me/kit", {}, ["me/kit"], [null], [{ repo: " " }], [{ path: "../kit" }], [{ repo: "me/kit", path: 1 }]]) {
+    assert.match(configProblems(root, { upstreams }, home).join(), /^upstreams: must be a list/, JSON.stringify(upstreams))
+    assert.deepEqual(repeatedLessons(root, { upstreams }), [])
+  }
+})

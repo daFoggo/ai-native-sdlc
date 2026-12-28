@@ -58,6 +58,10 @@ one runs for dozens of turns.
      handoff and CI runs everything, which covers a test the import graph does not link to the change.
    - `artifacts` and `debt`: where this repo already keeps plans or specs and its debt or TODO list (look in docs/
      and the history). Ask only when it has none, then use the defaults (`docs/sdlc`, `docs/debt.md`).
+   - `upstreams`: the project this repo was started from (a template, a starter kit, a shared base), when it has one: look
+     in the README and the first commits. `path` is its clone from the repo root, never an absolute path (that goes in
+     `sdlc.local.json`). A fault that comes from there is then fixed there. This plugin counts without being listed; remove
+     the key when there is nothing to list.
    - `check`: per-file checks fast enough to run after every edit (a single-file lint is ~2 s). A formatter's
      check mode and a line-length rule belong here, so they fail on the edit rather than at the end.
    - `protect` for vendored or generated paths, `denyBash` for commands the docs forbid, `approve` for the paths and

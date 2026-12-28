@@ -137,6 +137,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <tr><th scope="row">A kind of mistake made twice, with nothing that stops it</th><td>A test or rule that stops it. Only in a repo that had a round 1 in this session.</td><td data-h="How often">once per kind and session</td></tr>
 <tr><th scope="row">A review with no serious findings</th><td>A line in <code>lessons.md</code> for each time you corrected the agent. It shows the agent what you typed after your first message.</td><td data-h="How often">once per review, if you typed something new</td></tr>
 </tbody></table>
+<p style="margin-top:1.25rem">The last three also ask if the cause lies in a repo yours is built from: one listed under <code>upstreams</code>, or this plugin. If so, a subagent fixes it in that repo’s own clone, on a new branch, while the work here goes on. Pushing it is your decision; the report lists the branches that wait. With no clone, or no right to write there, you only get the report.</p>
 
 <h2>Which skills are used</h2><p>A <em>skill</em> is a set of instructions the agent loads. You type no command for the ones below. When a stage skill is not installed, the agent does that stage itself and says so.</p>
 <table><thead><tr><th scope="col">How it gets in</th><th scope="col">Skill</th><th scope="col">When</th></tr></thead><tbody>
