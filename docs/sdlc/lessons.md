@@ -8,3 +8,4 @@
 - 2026-12-28 `docs-behind-code` two new holds had no word in the README, and the skill allowed a round that its own cap forbids (README.md, skills/sdlc/SKILL.md) | guard: none
 - 2026-12-28 `fix-broke-other` the fix for a filter that dropped too much let mail of other agents through, and evidence was then looked for in the requirement itself (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-28 `spec-left-open` the spec did not say where evidence stands in the table, the code guessed, and two fix passes guessed wrong (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-28 `path-shape-missed` a repo name was compared as raw text, so `owner/name` in a guard and a URL in the config were not recognised as the same repo, though the message and the reference offer both (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs

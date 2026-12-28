@@ -40,6 +40,12 @@
   "secrets": true,
   "artifacts": "docs/sdlc",
   "debt": "docs/debt.md",
+  "upstreams": [
+    {
+      "repo": "<owner/name of the project this repo was started from>",
+      "path": "<its clone from this repo's root, e.g. ../name>"
+    }
+  ],
   "providers": {},
   "skills": [
     {

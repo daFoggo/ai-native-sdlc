@@ -47,6 +47,7 @@ JavaScript regular expressions, and globs are relative to the repo root.
 | `riskyPaths` | globs | New logic here needs an approved spec, whatever its size. A scoped review that touches one runs on Opus. |
 | `artifacts` | folder | Where specs, plans, reviews and `lessons.md` go. Default `docs/sdlc`. |
 | `debt` | file | Where deferred work is listed. Default `docs/debt.md`. |
+| `upstreams` | `[{repo, path?}]` | The repos this one is built from, such as its starter kit. When a lesson's cause lies in one, the agent [fixes it there](#faults-from-upstream). `repo` is `owner/name` or a URL. `path` is its probable clone, from the repo root; default `../<name>`. This plugin always counts, listed or not, except in its own repo. An entry in `sdlc.local.json` replaces the one with the same `repo`: put an absolute path only there. |
 | `providers` | object | The skill for each role, or `"inline"` for none. See [Roles](#roles). |
 | `models` | object | A model (`opus`, `sonnet`, `haiku` or `fable`) per subagent type. Claude Code only. An entry for `sdlc:reviewer` replaces the choice by round. |
 | `scopedReviewLines` | number | The most changed code lines a scoped review may have to run on Sonnet. Default 60; `0` keeps every round on Opus. |
@@ -93,10 +94,21 @@ Each one sends the agent back once.
 | Evidence | A PASS in that table names no command, file or link | Claude Code |
 | Silent review | A reviewer replied with no `Counts:` line, so the review did not happen | Claude Code |
 | Lesson | A full review found something to fix, and `lessons.md` has not been updated since | Claude Code |
-| Guard | A mistake is in `lessons.md` twice, and its newest line names no guard that exists | Claude Code |
+| Guard | A mistake is in `lessons.md` twice, and its newest line names no guard that exists. A branch or commit [upstream](#faults-from-upstream) counts as one; it is not looked up | Claude Code |
 | Your corrections | A review closed with nothing left to fix: the agent sees what you typed and records each correction | Claude Code |
 
 Specs marked `Status: lane M` skip the first three.
+
+### Faults from upstream
+
+The last three holds also name the repos under [`upstreams`](#process) and, outside its own repo, this plugin, and ask whether the cause lies
+there. If it does, the agent sends a subagent to the upstream's own clone. It works in a separate worktree and branch, by
+that repo's rules, and commits there. It never pushes, merges or releases without your word; the final report lists the
+branches that wait for you, and the line in `lessons.md` names the branch: `guard: tanstart-kit@fix/slow-page`.
+
+An upstream with no clone on this machine, or that you cannot write to, is left alone: the report names the fault. No hook
+checks this, nor that the subagent was sent; the skill asks for it. On hosts without these holds the skill alone does. On
+a host without subagents the report holds the brief for a new session.
 
 ## Skills
 
