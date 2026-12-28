@@ -1,87 +1,117 @@
-# ai-native-sdlc
+<img src="assets/icon.png" alt="" width="72">
 
-`sdlc` is a plugin for coding agents (Claude Code, Codex, Antigravity, Gemini CLI). It does two jobs in a repo:
+# sdlc
 
-1. **It gives the agent a process.** The `sdlc` skill sorts each change into a lane by size and risk. It names the
-   artifacts each lane writes (spec, plan), and it runs a review loop with a fresh reviewer, at most three
-   rounds. It follows the [AI-Native SDLC Playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
-2. **It enforces the repo's own rules with hooks.** The rules come from the repo: lint, tests, protected paths and
-   commands that need approval. The hooks run the repo's checks after every edit and its verify command when the agent
-   stops. They refuse edits the repo forbids, and they make the agent read the skills mapped to a file before it edits
-   that file.
+**A development process for coding agents, with hooks that hold them to your repo's own rules.**
 
-Most rules come from the repo. A repo opts in with an `sdlc.json` that lists its checks, and the `sdlc-init` skill
-writes that file from the repo's docs. The plugin adds three rules of its own: a scan for secrets in new content (on by
-default), skill routing by stack in repos with no `skills` list, and a gate on subagent-driven builds outside lane L.
+Agents skip tests, miss the rules in your docs, and call work done before it is. This plugin gives them a process to
+follow, from request to handoff, and checks what they do along the way:
 
-## What happens in a session
+- **You approve once, before the build.** Large or risky changes start with a written spec. A second agent that has not
+  seen the conversation reads it first, so a misreading shows up before any code exists.
+- **Someone else reviews.** Changes with new logic go to a reviewer with a fresh context, for at most three rounds.
+- **Your rules are enforced, not only suggested.** Hooks refuse forbidden edits and commands, check each edited file, and
+  run your test command before the agent finishes.
+- **The handoff shows proof.** Large or risky changes come back with PASS, FAIL or NOT RUN for each requirement, and
+  what was run to find out.
+- **Mistakes are remembered.** They are recorded in the repo, and one that comes back gets a type, a lint rule or a test
+  to stop it.
 
-| When | What the plugin does |
+It runs in Claude Code, Codex, Antigravity and Gemini CLI. Claude Code has every feature; see
+[what differs on the other hosts](docs/REFERENCE.md#hosts). The process follows the
+[AI-Native SDLC Playbook](https://claude.com/resources/articles/the-ai-native-sdlc-playbook).
+
+## Quick start
+
+You need Node 22.5 or later, `git` and `bash`. On Windows, Git for Windows provides `bash`.
+
+**1. Install the plugin.** In Claude Code:
+
+```text
+/plugin marketplace add daFoggo/ai-native-sdlc
+/plugin install sdlc@ai-native-sdlc
+```
+
+For Codex, Antigravity and Gemini CLI, see [Install on other hosts](docs/REFERENCE.md#install-on-other-hosts).
+
+**2. Set up your repo.** Open it and ask the agent:
+
+```text
+Set up sdlc in this repo
+```
+
+The `sdlc-init` skill reads your docs, lint config and CI, turns the rules it finds into checks, and writes `sdlc.json`.
+Review what it changed and commit it.
+
+**3. Work as usual.** Ask for a change in plain words. The agent picks the lane and says why; you can overrule it.
+
+By default the process also uses skills from two other plugins, `superpowers` (spec, plan, debugging) and `ponytail`
+(code style). They are optional: without them the agent does those steps from this plugin's own instructions.
+
+## How a change moves
+
+```mermaid
+flowchart LR
+    R([Your request]) --> L{Lane?}
+    L -->|S: no new logic| E[Edit] --> C[Hooks check it] --> D([Done])
+    L -->|M: one area| P[Short spec and<br/>plan in chat] --> B[Build,<br/>tests first]
+    L -->|L, or M on<br/>a risky path| S[Write spec.md] --> F[Fresh agent<br/>reads it] --> A{{You approve}} --> B
+    B --> V[Review, and a trial run<br/>for large or risky changes] --> X[Fix and re-review,<br/>3 rounds at most] --> H([Handoff])
+```
+
+| Lane | For | What you get |
+|---|---|---|
+| **S** | Copy, config, styling, a rename | The edit, checked by the hooks. No review. |
+| **M** | A feature or fix in one area | A short spec and plan in chat, tests, a review |
+| **L** | Several modules, or a new subsystem | `spec.md` for you to approve, `plan.md`, tests, a review and a trial run |
+
+- New logic is never lane S, however short it is.
+- New logic in a path you list as risky (auth, money, migrations) needs a spec you approve, even in lane M.
+- What is still open after round three goes to you. There is no round four.
+- The agent commits, pushes and merges only when you ask.
+
+For the full picture, open [docs/workflow.html](docs/workflow.html) in a browser. The rules the agent follows are in
+[skills/sdlc/SKILL.md](skills/sdlc/SKILL.md).
+
+## What the hooks enforce
+
+You decide most of this in `sdlc.json`:
+
+```json
+{
+  "verify": "npm test",
+  "check": [{ "glob": "src/**/*.ts", "run": "npx eslint {file}" }],
+  "protect": [{ "glob": "src/generated/**", "reason": "generated, run npm run codegen instead", "via": "npm run codegen" }],
+  "denyBash": [{ "pattern": "\\byarn\\b", "reason": "this repo uses npm" }],
+  "approve": [{ "glob": "migrations/**", "reason": "the owner approves migrations" }],
+  "riskyPaths": ["src/auth/**", "migrations/**"]
+}
+```
+
+With that file in place:
+
+| The agent | What happens |
 |---|---|
-| Session start | Tells the agent the repo follows the `sdlc` skill, and names the artifacts folder, the debt file and the skills for each stage. It reports problems in `sdlc.json`, and names the mistakes made more than once that nothing stops yet. In a repo without one, it names the skills for the detected stack and offers `sdlc-init` once. |
-| On your request | Matches it against routes (shipped: a bug brings the `debug` stage skill, a diagram brings `diagram-design`; add your own with `routes`, or for every folder on this machine in `~/.sdlc/routes.json`, a list of the same entries) and puts the matching skills' text into context, in order, once. Claude Code, Codex, Gemini CLI. |
-| Before an edit or a shell command | Refuses edits to `protect` paths, secrets written into a tracked file, test edits while fix mode is on, and shell commands that match `denyBash`. It asks you before an edit or command that matches `approve`. It refuses the first edit of a file once if the agent has not loaded a skill mapped to that file; the refusal carries the skill's text (up to 40,000 characters in a Claude Code refusal, 9,000 elsewhere; one that does not fit is given as a path to Read, as is everything after 60,000 characters in one agent's context) and the rule cards the host would not load before the write. It refuses `superpowers:subagent-driven-development` unless a lane L `plan.md` was written in the last 24 hours, or `providers.build` names it. |
-| After an edit | Runs the `check` commands that match the edited file. It is silent when they pass and hands the output back when they fail. |
-| After a shell command, subagent or MCP tool | Runs the same checks on the files the tool changed, so a `sed` or a subagent cannot skip them. |
-| When the agent stops | Runs `verify` in each repo the session changed. If it fails, the agent cannot stop and must fix it, at most three times per user turn and repo. After that it only warns. On a host that does not say when a turn starts, the three count for the whole session. A tree that has not changed since the last green run, or that changed only docs, is not run again. |
-| When the agent stops after a full review that found something (Claude Code) | Holds it once to add a line per kind of mistake to `lessons.md` in the artifacts folder. A kind met twice with no guard holds it once more, for a type, a lint rule or a test that stops it. |
-| When the agent stops with a spec nobody else read, or a reviewed change with no proof | Holds it once per spec: first for a `## Fresh read` by a new agent before the user approves, later for a `## Proof` table (PASS, FAIL or NOT RUN per requirement, with evidence) in `review.md`, and for each PASS in it that names no command, file or link. A `Status: lane M` spec is left alone. The proof hold is Claude Code only. |
-| When the agent stops after a review that left nothing to fix (Claude Code) | Shows the agent what the user typed since the last time, so that each correction gets a line in `lessons.md`. The first message, the request, is left out. |
-| When the agent stops after a reviewer reply with no `Counts:` line (Claude Code) | Holds it once per run: that review did not happen. The agent sends it once more, and tells the user if that fails too. |
-| When a reviewer is dispatched | Picks the reviewer's model from the round: Opus for the full round, Sonnet for a small scoped round. |
+| edits `src/generated/api.ts` | Refused: `src/generated/api.ts is protected: generated, run npm run codegen instead` |
+| runs `yarn add lodash` | Refused: `Blocked by sdlc.json: this repo uses npm` |
+| writes an API key into a tracked file | Refused for the common key formats. This scan is on by default. |
+| edits a file in `migrations/` | You are asked first, unless the session bypasses permission prompts. |
+| breaks a lint rule in `src/` | It gets the lint output back right after the edit. |
+| tries to finish while `npm test` fails | It is sent back with the output, at most three times per turn. |
 
-Each refusal says why. A refusal from a repo rule quotes that rule's `reason`.
+Hooks can also make the agent read a skill before it edits the files that skill covers. Without `sdlc.json`, that is the
+main thing the plugin does: it matches installed skills to your stack and runs no checks.
 
-## Install
+**The limits.** The hooks guide an agent; they are not a sandbox. A shell command that writes to a protected path is
+reported after it ran, not stopped. An agent that stops again without changing anything is let through, and so is one
+whose tests time out, with a warning. Keep the same checks in CI.
 
-| Host | Install | Notes |
-|---|---|---|
-| Claude Code | `/plugin marketplace add daFoggo/ai-native-sdlc`, then `/plugin install sdlc@ai-native-sdlc` | Everything in this README works. |
-| Codex (CLI, desktop) | `codex plugin marketplace add daFoggo/ai-native-sdlc`, then `codex plugin add sdlc@ai-native-sdlc`. Trust the hooks once with `/hooks`. | Same hooks as Claude Code. Codex plugins cannot ship an agent file, so the skill starts a fresh subagent with [references/reviewer.md](skills/sdlc/references/reviewer.md). Codex Cloud runs skills but not hooks. |
-| Antigravity | `agy plugin install https://github.com/daFoggo/ai-native-sdlc` | Hooks come from `hooks.json`. A failed check is held and handed over before the next model call, because Antigravity's after-tool hook cannot reply. The snap build cannot find `node`: copy it to `~/snap/antigravity-cli/common/local/bin/node`. |
-| Gemini CLI | `gemini extensions install https://github.com/daFoggo/ai-native-sdlc`, then merge `hooks/gemini.json` into `.gemini/settings.json` | Not yet run end to end. |
+Every key is in the [reference](docs/REFERENCE.md#sdlcjson).
 
-Requirements:
-- Node 22.5 or later.
-- `git` and `bash` on `PATH`. On Windows, install Git for Windows: the hooks find its `bash.exe` in the standard
-  folders. For a custom location, add its `bin` folder to `pathPrepend`.
+## Hand over a big goal
 
-## Set up a repo
-
-Run the `sdlc-init` skill in the repo. It reads the repo's docs and conventions, turns each rule a machine can check
-into a lint rule or script, writes rule cards for the rest, and writes `sdlc.json` and `REVIEW.md`.
-
-Without `sdlc.json`, the plugin only routes skills. Session start names the skills for the repo's stack, and the
-first edit of a matching file asks the agent to load them. The stacks and their skills are in
-[hooks/stacks.json](hooks/stacks.json). Your own entries in `~/.agents/skills-map.json` replace an entry with the
-same `id`. No check, verify or secret scan runs.
-
-## The process
-
-The [sdlc skill](skills/sdlc/SKILL.md) holds the full process. In short:
-
-| Lane | For | Steps |
-|---|---|---|
-| S | Copy, config, styling, a rename: no new logic | Edit. The hooks check it. No review. |
-| M | A feature or fix in one area | Short spec and plan in chat, build, verify, review loop |
-| L | Several modules or a new subsystem | `spec.md`, which you approve, then `plan.md`, build, verify and review together, fixes |
-
-You approve once, at the spec. New logic in a `riskyPaths` file inside one area stays lane M, with a saved spec you approve first.
-
-New logic is never lane S, however short the change.
-
-The review loop has at most three rounds. R1 reviews the whole change. R2 and R3 review only the fixes for open
-findings. A fourth round is not allowed: anything still open goes to you with the agent's rulings. Each stage can
-use another skill, set in `providers`. The defaults are `superpowers:brainstorming` for intent and spec,
-`superpowers:writing-plans` for the plan, and `superpowers:systematic-debugging` for bugs.
-
-[docs/workflow.html](docs/workflow.html) draws the whole process: open it in a browser.
-
-### Hand over a big goal
-
-To have the agent work through several items while you are away, use `/goal` from Claude Code. After each turn a small
-model checks your end condition and sends the agent back to work until it holds. The plugin has no mode of its own for
-this. Say what you want done and the agent writes the line for you to paste, or fill in this one:
+To have Claude Code work through several items while you are away, start it with `/goal`. Ask the agent to write the
+line for you, or fill in this one:
 
 ```text
 /goal Every item is done, each with its own commit, its review closed and the tests shown passing on the final tree; or it is written down as blocked, with the reason. Stop after 200 turns.
@@ -89,113 +119,45 @@ Items: (1) ... (2) ... (3) ...
 I am away and will not answer. Decide everything yourself, including approving the specs. Treat each item as its own change and commit it when its review is closed. If one gets stuck, write down why and go on to the next. Do not push. End with a report of what was done, what you decided for me and what is blocked.
 ```
 
-Use the auto permission mode: with permission prompts bypassed, `approve` rules do not stop anything. In the other
-modes a command under `approve` waits for you, so leave such work out of the goal. Keep the computer awake.
+Leave out work that `approve` covers: the agent would wait for you, or, with permission prompts bypassed, go ahead
+without asking. This has been tried on three small items, not on a run of many hours.
 
-## `sdlc.json` reference
+## When something looks wrong
 
-The file lives in `.agents/` or `.claude/`, and `.agents/` wins when both exist. An `sdlc.local.json` beside it holds
-machine-only overrides: its lists are appended and its other values replace the shared ones. Keys that start with
-`$`, `_` or `/` are comments. Session start reports any other key it does not know.
+Run `/sdlc:doctor` in Claude Code. It lists stale paths, missing skills and programs, and hooks that cannot start, in
+every repo the plugin has seen, and changes nothing.
 
-| Key | Type | Effect |
-|---|---|---|
-| `verify` | command | Full check run when the agent stops. |
-| `verifyFast` | command | Quick check run at Stop instead of `verify`, at most 15 s. The agent still runs `verify` before handoff. |
-| `verifyTimeout` | seconds | Time limit for `verify`. Default 540. |
-| `verifyIgnore` | globs | Changes that do not need a verify run. Default `**/*.md` and the artifacts folder. |
-| `check` | `[{glob, run, cwd?, timeout?}]` | Commands run after an edit of a matching file. `{file}` in `run` becomes the file's path; with `{files}` instead, the command runs once with every file the tool call changed. Default timeout 15 s; all checks of one edit share 15 s. |
-| `protect` | `[{glob, reason, via?}]` | Paths the agent may not edit. `via` is a regex of commands that may write there, such as a generator. |
-| `tests` | globs | Test files. They are read-only while fix mode is on. |
-| `denyBash` | `[{pattern, reason}]` | Shell commands the agent may not run (regex). |
-| `approve` | `[{glob or pattern, reason, preview?}]` | Edits (`glob`) or commands (`pattern`) that need your approval. `preview` is a command whose output is shown with the question. Not asked in a session that bypasses permission prompts. |
-| `riskyPaths` | globs | New logic here needs a spec you approve before the build, whatever its size. A scoped review that touches one runs on Opus. |
-| `skills` | `[{glob, skill}]` | Skills the agent must load before it edits a matching file. `glob` is a string or a list. A non-empty list replaces stack routing. |
-| `stacks` | `false` | Turns off stack routing when there is no `skills` list. |
-| `routes` | `[{when, skills, repo?}]` or `false` | Skills delivered when your request matches `when` (a case-insensitive regex), in reading order, at most 3. `@debug` and other `@role` names resolve through `providers`. `false` turns off all routes, shipped ones too. |
-| `secrets` | `false` | Turns off the secret scan. |
-| `providers` | object | The skill for each role: `intent`, `spec`, `plan`, `build`, `style`, `review`, `debug`, `ui-new`. The defaults are in the [sdlc skill](skills/sdlc/SKILL.md). |
-| `models` | object | A model (`opus`, `sonnet`, `haiku`, `fable`) per subagent type. A `sdlc:reviewer` entry replaces the round-based choice. |
-| `scopedReviewLines` | number | A scoped round with at most this many changed code lines runs on Sonnet. Default 60; `0` makes every round Opus. |
-| `artifacts` | folder | Where lane L artifacts go. Default `docs/sdlc`. |
-| `debt` | file | Where deferred work is listed. Default `docs/debt.md`. |
-| `pathPrepend` | folders | Added to `PATH` for checks and verify. |
+To update, run these and restart Claude Code:
 
-Example:
-
-```json
-{
-  "verify": "npm test",
-  "check": [{ "glob": "src/**/*.ts", "run": "npx eslint {file}" }],
-  "protect": [{ "glob": "src/generated/**", "reason": "generated by npm run codegen", "via": "codegen" }],
-  "denyBash": [{ "pattern": "npm install", "reason": "this repo uses pnpm" }],
-  "approve": [{ "glob": "migrations/**", "reason": "migrations need the owner" }],
-  "skills": [{ "glob": "src/**/*.tsx", "skill": "vercel-react-best-practices" }]
-}
+```text
+claude plugin marketplace update ai-native-sdlc
+claude plugin update sdlc@ai-native-sdlc
 ```
 
-## Commands
+The plugin keeps a local log of what its hooks did and sends it nowhere. See
+[what is stored](docs/REFERENCE.md#what-is-stored).
 
-Each is a mode of `node <plugin-root>/hooks/sdlc.mjs`:
+## More
 
-| Mode | What it does |
-|---|---|
-| `trace [--all \| <session>]` | Prints the skills gated, loaded and delivered, and the characters put in context, in the latest session, a named one, or the last five. |
-| `suggest <file...>` | Prints the skills mapped to these files. |
-| `skills` | Lists installed skills that no stack map names. |
-| `doctor` | Checks every repo the plugin has seen for a stale `sdlc.json` and hooks that cannot run: a `node` that does not start there, mapped skills that are not installed, globs that match no file, programs in `verify` and `check` that are not found, and the config problems session start reports. A repo whose folder is gone is listed as not found. Changes nothing. Claude Code: `/sdlc:doctor`. Session start also runs the skill and glob checks, once per repo after the plugin version changes. |
-| `fix on \| off` | Turns fix mode on or off for the repo: test files become read-only, so a bug is fixed in the code, not in its test. |
+- [Reference](docs/REFERENCE.md): every setting, hook, command and host
+- [Architecture](docs/ARCHITECTURE.md): how the hooks are built, and when one may block
+- [Eval results](evals/RESULTS.md): tests of the plugin with real agents
+- [Roadmap](ROADMAP.md): open work and known gaps
 
-The `sdlc` skill also ships two scripts. [review-package.mjs](skills/sdlc/scripts/review-package.mjs) writes the
-change since a base commit, with the rule cards that bind it, into one file for the reviewer.
-[metrics.mjs](skills/sdlc/scripts/metrics.mjs) prints process indicators from git history, such as the time from
-spec to plan and how often the plan changed during the build.
+## Contributing
 
-## What the plugin stores
+Run the tests with `npm test`. There is nothing to install.
 
-All of it is on your machine.
+Your session runs the hooks of the installed plugin, not of this checkout. To try a hook change, pipe a payload into it:
 
-| File | Contents |
-|---|---|
-| `~/.sdlc/trace.jsonl` | One line per event: session start, skill gated, loaded or delivered, refusal kind, check and verify times, review dispatch and result. Each line names the repo by folder name only. No code, prompt, transcript text or command output. Past 1 MB it moves to `trace.1.jsonl`. |
-| `~/.sdlc/state.json` | Installed skills seen at the last session start, the absolute path of each repo with an `sdlc.json`, and the absolute paths of repos already offered `sdlc-init`. |
-| `<gitdir>/sdlc-fix-mode` | Present while fix mode is on. |
-| System temp folder | Per-session state for verify and markers, and the review packages. A review package holds the full diff. |
-
-Set `SDLC_HOME` to keep `~/.sdlc` somewhere else.
-
-## What is inside
-
-| Path | Purpose |
-|---|---|
-| `skills/sdlc` | The process: lanes, artifacts and their templates, the review loop, the definition of done |
-| `skills/sdlc-init` | Sets a repo up: checks, rule cards, review policy, `sdlc.json` |
-| `claude/agents/reviewer.md` | The fresh-context reviewer (Opus at medium effort, read-only) |
-| `claude/agents/spec-reader.md` | Reads the spec once before it is approved: what it means, what is false, what it leaves open (Opus at medium effort, read-only) |
-| `claude/agents/verifier.md` | Checks the behavior of lane L and `riskyPaths` changes through the app, API or CLI, alongside R1 (Sonnet at medium effort, changes nothing) |
-| `commands/doctor.md` | `/sdlc:doctor` |
-| `hooks/sdlc.mjs` | Every hook and every CLI mode |
-| `hooks/stacks.json` | Stack detection and the skills for each stack |
-| `hooks/claude-codex.json`, `hooks.json`, `hooks/gemini.json` | Hook wiring for Claude Code and Codex, Antigravity, and Gemini CLI |
-| `evals/` | Behavior tests of the plugin with real agents; results in [evals/RESULTS.md](evals/RESULTS.md) |
-
-## Development
-
-```
-npm test
-```
-
-This repo follows its own process: [.claude/sdlc.json](.claude/sdlc.json) sets `npm test` as the verify command.
-
-A session runs the hooks of the installed plugin, not of this checkout. To try a hook change before you release it,
-pipe a payload into the checkout's script:
-
-```
+```sh
 echo '{"tool_name":"Edit","tool_input":{"file_path":"<abs path>"},"cwd":"<repo>","session_id":"dev"}' | node hooks/sdlc.mjs guard
 ```
 
-Bump the version in all five manifests (`package.json`, `.claude-plugin/plugin.json`, `.codex-plugin/plugin.json`,
-`.antigravity-plugin/plugin.json`, `gemini-extension.json`) with every pushed change to hooks or skills. Plugin
-updates compare versions, so a change pushed under the installed version never arrives.
+When you push a change to hooks or skills, raise the version in all five manifests, or installed copies will not update:
+`package.json`, `gemini-extension.json`, and `plugin.json` in `.claude-plugin/`, `.codex-plugin/` and
+`.antigravity-plugin/`.
 
-MIT license.
+## License
+
+[MIT](LICENSE)
