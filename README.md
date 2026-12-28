@@ -75,7 +75,7 @@ findings. A fourth round is not allowed: anything still open goes to you with th
 use another skill, set in `providers`. The defaults are `superpowers:brainstorming` for intent and spec,
 `superpowers:writing-plans` for the plan, and `superpowers:systematic-debugging` for bugs.
 
-[docs/sdlcflow.html](docs/sdlcflow.html) draws the whole process: open it in a browser.
+[docs/workflow.html](docs/workflow.html) draws the whole process: open it in a browser.
 
 ### Hand over a big goal
 
