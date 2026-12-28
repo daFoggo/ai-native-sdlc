@@ -15,7 +15,8 @@ Every setting, hook, command and host of the `sdlc` plugin. Start with the [READ
 The file lives in `.agents/` or `.claude/`; `.agents/` wins when both exist. Put machine-only values in
 `sdlc.local.json` beside it and gitignore that file: its lists are added to the shared ones, its other values replace them.
 
-Keys that start with `$`, `_` or `/` are comments. Session start reports any other key it does not know. Patterns are
+Keys that start with `$`, `_` or `/` are comments. Session start reports any other key it does not know. A syntax error turns every rule off until it is
+fixed, and each hook reports it. Patterns are
 JavaScript regular expressions, and globs are relative to the repo root.
 
 ### Checks
@@ -47,7 +48,7 @@ JavaScript regular expressions, and globs are relative to the repo root.
 | `artifacts` | folder | Where specs, plans, reviews and `lessons.md` go. Default `docs/sdlc`. |
 | `debt` | file | Where deferred work is listed. Default `docs/debt.md`. |
 | `providers` | object | The skill for each role, or `"inline"` for none. See [Roles](#roles). |
-| `models` | object | A model (`opus`, `sonnet`, `haiku` or `fable`) per subagent type. An entry for `sdlc:reviewer` replaces the choice by round. |
+| `models` | object | A model (`opus`, `sonnet`, `haiku` or `fable`) per subagent type. Claude Code only. An entry for `sdlc:reviewer` replaces the choice by round. |
 | `scopedReviewLines` | number | The most changed code lines a scoped review may have to run on Sonnet. Default 60; `0` keeps every round on Opus. |
 
 ### Skill routing
@@ -56,7 +57,7 @@ JavaScript regular expressions, and globs are relative to the repo root.
 |---|---|---|
 | `skills` | `[{glob, skill}]` | Skills to read before editing a matching file. `glob` is a string or a list. A non-empty list replaces routing by stack. |
 | `stacks` | `false` | Turns off routing by stack. |
-| `routes` | `[{when, skills}]` or `false` | Skills to add when your message matches the pattern `when` (case-insensitive), in reading order. `@debug` and other `@role` names use `providers`. `false` turns off all routes, the shipped ones too. |
+| `routes` | `[{when, skills, repo?}]` or `false` | Skills to add when your message matches the pattern `when` (case-insensitive), in reading order. `@debug` and other `@role` names use `providers`. `false` turns off all routes, the shipped ones too. |
 
 ## Hooks
 
@@ -64,18 +65,18 @@ Hooks print nothing when all is well. Each refusal gives its reason.
 
 | When | What runs |
 |---|---|
-| **Session start** | Points the agent to the process, the artifacts folder and the debt file. Reports problems in `sdlc.json` and mistakes made more than once that nothing stops yet. |
+| **Session start** | Points the agent to the process, the artifacts folder and the debt file. Reports problems in `sdlc.json` and mistakes made more than once that nothing stops yet. Without `sdlc.json`, names the skills for the stack and offers `sdlc-init` once. |
 | **Your message** | Adds the text of the skills it matches, at most three. Shipped routes: a bug brings the `debug` role's skill, a diagram brings `diagram-design`. |
 | **Before an edit** | Refuses `protect` paths, secrets, and tests in fix mode. Asks for `approve` paths. Holds the first edit of a file once if a skill or rule card for it has not been read, and hands over the text. |
-| **Before a shell command** | Refuses `denyBash` matches and asks for `approve` matches. |
+| **Before a shell command** | Refuses `denyBash` matches and asks for `approve` matches. Claude Code's PowerShell tool is not covered. |
 | **Before a subagent** (Claude Code) | Sets its model from `models`, or, for the reviewer, from the round. Refuses the `superpowers:subagent-driven-development` skill unless a `plan.md` was written in the last 24 hours or `providers.build` names it. |
-| **After an edit** | Runs the matching `check` commands and hands back what failed. |
+| **After an edit** | Runs the matching `check` commands and the secret scan, and hands back what failed. |
 | **After a shell command, subagent or MCP tool** | Finds the files it changed and runs the same checks, up to 20 files. Reports protected paths and, in fix mode, tests that it changed. |
 | **When the agent stops** | Runs `verify`, then the holds below. |
 
 ### Verify at Stop
 
-- It covers the repos this session changed, and skips a tree that already passed or changed only in `verifyIgnore` paths.
+- It covers the repo the session was opened in, or each repo of a parent folder, when the session changed it. It skips a tree that already passed or changed only in `verifyIgnore` paths.
 - A failure sends the agent back at most three times per user turn. On a host that does not say when a turn starts, the
   three count for the whole session.
 - A second stop on the same failing tree is let through.
@@ -119,7 +120,8 @@ A repo with no `skills` list is routed by the stacks its manifests show, using s
 shipped map is [hooks/stacks.json](../hooks/stacks.json). An entry in `~/.agents/skills-map.json` replaces the shipped
 entry with the same `id`. This works in repos without `sdlc.json` too.
 
-Routes for every repo on this machine go in `~/.sdlc/routes.json`, a list in the same form as `routes`.
+Routes for every repo on this machine go in `~/.sdlc/routes.json`, a list in the same form as `routes`. There,
+`"repo": true` limits an entry to folders with an `sdlc.json`.
 
 ### How much text is added
 
@@ -204,7 +206,7 @@ Everything stays on your machine.
 | File | Contents |
 |---|---|
 | `~/.sdlc/trace.jsonl` | One line per hook event: skills, refusals, check and verify times, review results, and token use and cost. Repos appear by folder name, and held edits by their path in the repo. It holds no code or prompts; a hook that fails logs its error message. Past 1 MB it moves to `trace.1.jsonl`. |
-| `~/.sdlc/state.json` | Installed skill names, and the full paths of repos the plugin has seen or offered to set up |
+| `~/.sdlc/state.json` | Installed skill names, and the full paths of repos the plugin has seen or offered to set up, with the plugin version that last checked them |
 | `sdlc-fix-mode` in the git folder | Present while fix mode is on |
 | System temp folder | Session state, and the review packages, which hold the full diff |
 

@@ -4,13 +4,13 @@
     "name": "daFoggo"
   },
   "metadata": {
-    "description": "The AI-Native SDLC Playbook as a plugin: lanes, a capped review loop, and hooks that enforce each repo's own standards."
+    "description": "The AI-Native SDLC Playbook as a plugin for coding agents."
   },
   "plugins": [
     {
       "name": "sdlc",
       "source": "./",
-      "description": "AI-native SDLC process and enforcement hooks."
+      "description": "A development process for coding agents: steps that fit the size and risk of each change, review by a fresh agent in at most three rounds, and hooks that run each repo's own checks."
     }
   ]
 }

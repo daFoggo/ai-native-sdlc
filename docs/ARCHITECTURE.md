@@ -1,6 +1,9 @@
 # Architecture: how the plugin stays correct and cheap
 
-Written 2026-11-24 from the 30 bugs found so far (friction logs 1–23, pilot P1–P7). Almost none were in the core
+For people who change the hooks. What the plugin does for a user is in the [README](../README.md).
+
+The design comes from the first 30 bugs (November 2026: friction logs 1–23, pilot P1–P7; P1 and the like below name
+entries of the [pilot log](pilot/wattprint-friction.md)). Almost none were in the core
 logic: they sat where the plugin meets something it does not control. So the design puts all the risk at three
 boundaries, keeps the inside small and pure, and sets one rule for when a hook may block.
 
@@ -16,9 +19,9 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 
 | Boundary | What broke there | The rule |
 |---|---|---|
-| **Host payload** (field names, modes, what a host does with an answer) | `"ask"` still prompted in bypassPermissions (P7); `stop_hook_active` assumed; Codex `apply_patch` paths | Only `normalize()` and the `HOSTS` adapters know a host. A field or behavior the code relies on comes from a **recorded real payload** in `hooks/fixtures/<host>/`, not from the docs; until it is recorded, the code must be safe when it is missing |
+| **Host payload** (field names, modes, what a host does with an answer) | `"ask"` still prompted in bypassPermissions (P7); `stop_hook_active` assumed; Codex `apply_patch` paths | Only `normalize()` and the `HOSTS` adapters know a host's payload. One exception: at Stop, the skill trace, the reviewer's result and the user's own words come from Claude Code's transcript and subagent files, and on a host without them these parts do nothing. A field or behavior the code relies on comes from a **recorded real payload** in `hooks/fixtures/<host>/`, not from the docs; until it is recorded, the code must be safe when it is missing. Recorded so far: Codex and Antigravity |
 | **Shell and git** | Regex over raw text banned a grep that only mentioned `pnpm add` (P1); racy-git index mtime (P6); quoted non-ASCII paths; CRLF | Read input the way the tool reads it: `runnable()` keeps only what a shell runs, git output with `-z` and `--no-renames`, text with `\r\n` normalized. Never pattern-match raw command text |
-| **Repo config** (sdlc.json, settings) | A ban that also stopped `pnpm install` (P2); a mapped skill turned off (P3); `debt` in a renamed folder (P5); a typo'd key does nothing | `loadConfig()` is the only reader. `configProblems()` checks once at session start what can never work (dead paths, unknown keys, a mapped skill that is off) and says so in one line. sdlc-init proves every `denyBash` against a legit command beside the banned one |
+| **Repo config** (sdlc.json, settings) | A ban that also stopped `pnpm install` (P2); a mapped skill turned off (P3); `debt` in a renamed folder (P5); a typo'd key does nothing | `loadConfig()` is the only reader in the hooks and the review package (`metrics.mjs` still reads `sdlc.json` itself, without `sdlc.local.json`). `configProblems()` checks once at session start what can never work (dead paths, unknown keys, a mapped skill that is off) and says so in one line. A new `denyBash` pattern is tried on a legit command beside the banned one |
 
 ## 2. When a hook may block
 
@@ -26,17 +29,20 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 |---|---|---|
 | **Safety** (damage that is hard to undo) | secrets, `protect`, `denyBash`, fix-mode tests | Always block, in every permission mode |
 | **Human gate** | `approve` | Ask through the host's prompt; silent when the user chose `bypassPermissions` |
-| **Skill guidance** | `skills` mappings and rule cards | The first edit of a mapped file is refused once, all unloaded skills in one message; the retry passes. Once per repo, skill and agent, and silent when that once cannot be recorded. Files written outside the file tools get the list as advice after the write. Disabled skills are omitted. A repo with no `skills` list is routed by `hooks/stacks.json` (manifest markers to skills that exist on disk, user override in `~/.agents/skills-map.json`). Every gate and load is traced to `~/.sdlc/trace.jsonl`; `sdlc.mjs trace` reports gated-but-never-loaded skills. |
+| **Skill guidance** | `skills` mappings and rule cards | The first edit of a mapped file is refused once, with the text of all unloaded skills in one message; the retry passes. Once per repo, skill and agent, and silent when that once cannot be recorded. Files written outside the file tools get the list as advice after the write. Disabled skills are omitted. A repo with no `skills` list is routed by `hooks/stacks.json` (manifest markers to skills that exist on disk, user override in `~/.agents/skills-map.json`). Every gate, load and delivery is traced; `sdlc.mjs trace` reports gated-but-never-loaded skills. |
+| **Build gate** | `superpowers:subagent-driven-development` | Refused unless a lane L plan is a day old at most or `providers.build` names it. Claude Code only. |
 | **Verification** | verify on Stop | Code failures can block up to three times per user turn. Infrastructure failures are reported as pending, including a dependency this machine cannot build. Files already dirty at session start do not count. |
-| **Learning** | `lessons.md` on Stop | One hold per full review that found something, unless the ledger was written after the review ended; after any full review, one per repeated class and session while its newest line names no guard that exists. Claude Code only: other hosts do not write the reviewer's result where a hook can read it. |
-| **Process** | fresh read of a spec, proof table, a review with no `Counts:` line, on Stop | One hold per spec for the fresh read, one per spec for the proof, one per silent review. The last two are Claude Code only. |
+| **Learning** | `lessons.md` on Stop | One hold per full review that found something, unless the ledger was written after the review ended; after any full review, one per repeated class and session while its newest line names no guard that exists. When a review ends with no Must and no Should, one hold that shows what the user typed since the last time (at most 30 messages of 300 characters, without the first), so a correction reaches the ledger. Claude Code only: other hosts do not write the reviewer's result where a hook can read it. |
+| **Process** | fresh read of a spec, proof table, a `PASS` with no evidence, a review with no `Counts:` line, on Stop | One hold per spec for each of the first three, one per silent review. All but the fresh read are Claude Code only. A `Status: lane M` spec is left alone. |
 
-**The trace (0.7.0).** Each event is one `appendFileSync` inside `trace()`, which never throws; no event adds a hook or
+**The trace.** Each event is one `appendFileSync` inside `trace()`, which never throws; no event adds a hook or
 a process. Every line carries `repo`, the folder name of the git root found by walking up for `.git`. Events:
-`start` (plugin version), `gate`, `load`, `deny` (kind), `check` and `verify` (ms, result, and for verify whether it
+`start` (plugin version), `gate`, `load`, `deliver` (skills whose text went into context, characters), `deny` (kind), `check` and `verify` (ms, result, and for verify whether it
 blocked Stop), `review` (dispatch: mode, planned model, lines, tool_use id), `reviewed` (the Stop scan reads
-`subagents/agent-<id>.meta.json` and its transcript: model as run, tokens, ms, counts), `lesson` (kind: record or guard), and `error` (the hook's own
-catch). Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both.
+`subagents/agent-<id>.meta.json` and its transcript: model as run, cost, ms, counts), `agent` (the same for any other
+subagent, without counts), `main` (the main session's cost since the last Stop), `lesson` (kind: record, guard, reflect,
+spec, proof, evidence or silent), and `error` (the hook's own catch). Costs are weighted tokens and dollars at the list
+prices in `PRICES`, which is dated. The `trace` mode prints only the skill events; the rest is read from the file. Past 1 MB, `trace.jsonl` is renamed to `trace.1.jsonl`; readers take both.
 
 A nudge that can repeat forever is a bug, whatever it protects. Every new block names its kind and its cap.
 
@@ -44,8 +50,8 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 
 - **Silent when healthy.** Hooks print nothing on pass; `start` adds config problems only when there are some.
 - **Once, then remembered.** Atomic temp markers for each session and advice or rule key avoid concurrent rewrites.
-- **Pay for a file once.** The review package lists artifacts and huge files by path, inlines only the diff at 5
-  lines of context; R2/R3 package only the fix (`--since`).
+- **Pay for a file once.** The review package lists artifacts, binary files and files over 800 changed lines by path, and
+  inlines the rest of the diff at 5 lines of context; R2/R3 package only the fix (`--since`).
 - **Review depth follows the round.** R1 runs on opus. A scoped follow-up that only checks named fixes (at most 60
   changed code lines, no risky path) runs on sonnet; anything bigger or unmeasurable stays on opus, because a follow-up
   that carries new logic is a full review of that logic (R2 of 0.6.0 found a real defect in code added after R1). The
@@ -66,5 +72,5 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 
 ## Open
 
-- Record real Claude payloads for Stop (`stop_hook_active` on a new turn), Skill and subagent calls as fixtures (ROADMAP).
 - Verify under load (P4): a slow box turns verify into a warning; a `verifyFast` per area is the candidate.
+- Everything else is in the [roadmap](../ROADMAP.md).

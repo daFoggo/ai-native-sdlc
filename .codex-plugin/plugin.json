@@ -1,7 +1,7 @@
 {
   "name": "sdlc",
   "version": "0.13.0",
-  "description": "AI-native SDLC: lanes from intent to merge, a review loop capped at three rounds, and hooks that enforce each project's own checks.",
+  "description": "A development process for coding agents: steps that fit the size and risk of each change, review by a fresh agent in at most three rounds, and hooks that run each repo's own checks.",
   "author": {
     "name": "daFoggo",
     "url": "https://github.com/daFoggo"
@@ -19,8 +19,8 @@
   "hooks": "./hooks/claude-codex.json",
   "interface": {
     "displayName": "sdlc",
-    "shortDescription": "AI-native SDLC: lanes, a capped review loop, enforced project checks",
-    "longDescription": "Runs the AI-Native SDLC Playbook in any repo: pick a lane, write intent/spec/plan when it pays, lint every edit, verify before finishing, and review in at most three rounds.",
+    "shortDescription": "Steps by size and risk, fresh review, enforced project checks",
+    "longDescription": "Follows the AI-Native SDLC Playbook in a repo with an sdlc.json: pick a lane by size and risk, write a spec you approve when the change is large or risky, check every edit, verify before finishing, and have a fresh agent review the change in at most three rounds.",
     "developerName": "daFoggo",
     "category": "Developer Tools",
     "capabilities": [

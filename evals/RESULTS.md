@@ -4,6 +4,10 @@ Runs on 2026-11-20. `claude plugin eval` uses Sonnet as the main model; the revi
 are in each case's `case.yaml`. Before 0.3.1 every scaffold's verify command passed by mistake (`check.sh -r src`
 treated `-r` as a file), so earlier runs never exercised the Stop gate; these runs do.
 
+The tables are for 0.3.2 and have not been run again on a later version. What came after it (delivered skill text, the
+fresh read of a spec, proof, lessons) is not covered here. `evals/manual/skill-canary.sh` measures whether delivered
+skill text is followed; its results are in the [0.8.0 record](../docs/sdlc/2026-12-04-skill-delivery/review.md).
+
 ## Claude Code, plugin 0.3.2 ($7.7)
 
 | Case | With plugin | Without | Note |

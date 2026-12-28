@@ -103,7 +103,8 @@ Hooks can also make the agent read a skill before it edits the files that skill 
 main thing the plugin does: it matches installed skills to your stack and runs no checks.
 
 **The limits.** The hooks guide an agent; they are not a sandbox. A shell command that writes to a protected path is
-reported after it ran, not stopped. An agent that stops again without changing anything is let through, and so is one
+reported after it ran, not stopped. Commands run through Claude Code's PowerShell tool are not checked at all. A syntax
+error in `sdlc.json` turns its rules off until you fix it; the hooks report the error. An agent that stops again without changing anything is let through, and so is one
 whose tests time out, with a warning. Keep the same checks in CI.
 
 Every key is in the [reference](docs/REFERENCE.md#sdlcjson).
