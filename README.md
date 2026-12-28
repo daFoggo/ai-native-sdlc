@@ -23,7 +23,7 @@ It runs in Claude Code, Codex, Antigravity and Gemini CLI. Claude Code has every
 
 ## Quick start
 
-You need Node 22.5 or later, `git` and `bash`. On Windows, Git for Windows provides `bash`.
+You need Node 26 or later, `git` and `bash`. On Windows, Git for Windows provides `bash`.
 
 **1. Install the plugin.** In Claude Code:
 
@@ -79,10 +79,10 @@ You decide most of this in `sdlc.json`:
 
 ```json
 {
-  "verify": "npm test",
-  "check": [{ "glob": "src/**/*.ts", "run": "npx eslint {file}" }],
-  "protect": [{ "glob": "src/generated/**", "reason": "generated, run npm run codegen instead", "via": "npm run codegen" }],
-  "denyBash": [{ "pattern": "\\byarn\\b", "reason": "this repo uses npm" }],
+  "verify": "pnpm test",
+  "check": [{ "glob": "src/**/*.ts", "run": "pnpm exec eslint {file}" }],
+  "protect": [{ "glob": "src/generated/**", "reason": "generated, run pnpm codegen instead", "via": "pnpm codegen" }],
+  "denyBash": [{ "pattern": "\\byarn\\b", "reason": "this repo uses pnpm" }],
   "approve": [{ "glob": "migrations/**", "reason": "the owner approves migrations" }],
   "riskyPaths": ["src/auth/**", "migrations/**"]
 }
@@ -92,12 +92,12 @@ With that file in place:
 
 | The agent | What happens |
 |---|---|
-| edits `src/generated/api.ts` | Refused: `src/generated/api.ts is protected: generated, run npm run codegen instead` |
-| runs `yarn add lodash` | Refused: `Blocked by sdlc.json: this repo uses npm` |
+| edits `src/generated/api.ts` | Refused: `src/generated/api.ts is protected: generated, run pnpm codegen instead` |
+| runs `yarn add lodash` | Refused: `Blocked by sdlc.json: this repo uses pnpm` |
 | writes an API key into a tracked file | Refused for the common key formats. This scan is on by default. |
 | edits a file in `migrations/` | You are asked first, unless the session bypasses permission prompts. |
 | breaks a lint rule in `src/` | It gets the lint output back right after the edit. |
-| tries to finish while `npm test` fails | It is sent back with the output, at most three times per turn. |
+| tries to finish while `pnpm test` fails | It is sent back with the output, at most three times per turn. |
 
 Hooks can also make the agent read a skill before it edits the files that skill covers. Without `sdlc.json`, that is the
 main thing the plugin does: it matches installed skills to your stack and runs no checks.
@@ -147,7 +147,8 @@ The plugin keeps a local log of what its hooks did and sends it nowhere. See
 
 ## Contributing
 
-Run the tests with `npm test`. There is nothing to install.
+Run the tests with `pnpm test`. There are no dependencies to install; `.node-version` and `packageManager` in
+`package.json` name the versions to use.
 
 Your session runs the hooks of the installed plugin, not of this checkout. To try a hook change, pipe a payload into it:
 

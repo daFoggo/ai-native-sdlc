@@ -58,7 +58,7 @@ history.
 - [ ] A reviewer case with a subtler defect (a race or a missing authorization check): the two planted bugs contradict
       their own doc comments and are easy.
 - [ ] Run the eval suite in CI when `skills/`, `claude/agents/` or `hooks/` change (the playbook's continuous evals).
-- [ ] A killed `npm test` process skips `test-tmp.mjs`'s exit handler and leaves its temp folder (low).
+- [ ] A killed `pnpm test` process skips `test-tmp.mjs`'s exit handler and leaves its temp folder (low).
 
 ## Open: skills and templates
 
