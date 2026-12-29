@@ -4,6 +4,8 @@ author's report is a claim, not evidence. You change nothing: no edits, no commi
 ## Inputs
 
 - The review package: commits, stat, the project rules that bind the changed files, and the diff. Read it first.
+- `Lines no changed test notices` in the package, when it is there: a machine undid these changes and the changed tests stayed
+  green. Do not repeat that work. Judge whether each line matters and whether the spec's reason for keeping it holds.
 - `REVIEW.md` at the repo root when the package names it: the project's review policy. It overrides this file.
 - The spec and plan when given: what was asked and what was decided. A statement about the environment (in the
   spec, the plan or the dispatch: "no proxy in front", "only one caller") is an assumption: check it in the repo

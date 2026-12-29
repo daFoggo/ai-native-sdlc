@@ -64,6 +64,9 @@ one runs for dozens of turns.
      the key when there is nothing to list.
    - `check`: per-file checks fast enough to run after every edit (a single-file lint is ~2 s). A formatter's
      check mode and a line-length rule belong here, so they fail on the edit rather than at the end.
+   - `testRun`: how to run single test files, one entry per package, with the runner's stop-at-first-failure option. The
+     review package then undoes each change and names those that no changed test notices. Only fast tests: none that
+     starts a browser or takes over 30 seconds. Try it once on the last commit: `review-package.mjs HEAD~1 HEAD`.
    - `protect` for vendored or generated paths, `denyBash` for commands the docs forbid, `approve` for the paths and
      commands that need a named person (migrations, infra, production deploys), `tests` globs for fix mode,
      `riskyPaths` whose new logic needs an approved spec (auth, money, migrations: keep it to

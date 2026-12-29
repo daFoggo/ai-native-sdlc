@@ -110,7 +110,7 @@ function gitBashDirs() {
     .filter((dir) => existsSync(join(dir, "bash.exe")))
 }
 
-function env(config) {
+export function env(config) {
   const extra = (config.pathPrepend ?? []).map((p) => p.replace(/^~(?=\/|$)/, homedir()))
   return { ...process.env, PATH: [...extra, ...gitBashDirs(), process.env.PATH].filter(Boolean).join(delimiter) }
 }
@@ -147,7 +147,7 @@ function run(cmd, cwd, config, timeoutMs) {
 }
 
 const tail = (text, n = 30) => text.split("\n").slice(-n).join("\n")
-const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`
+export const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`
 
 function gitDir(root) {
   try {
@@ -1148,7 +1148,7 @@ function specHolds(input, reviews) {
     "If the reader is still running, wait for it. If the spec is only the reviewer's copy of a lane M change, set its `Status: lane M`.")
   ask("reviewed", "proof", ["sdlc:verifier", "sdlc:reviewer"], (spec) => !has(join(dirname(spec), "review.md"), "Proof", /\b(PASS|FAIL|NOT RUN)\b/), (spec) =>
     `${join(dirname(spec), "review.md")} has no \`## Proof\`: the user has nothing to look at. Add a table with one row per requirement: PASS, FAIL or NOT RUN, and the evidence (the command and the output line that shows it, or a screenshot path), and open the handoff with it. ` +
-    "If the verifier is still running, wait for it. A change with nothing to run gets one NOT RUN row with the reason.")
+    "If the verifier is still running, wait for it. A change that nobody can use (tooling, tests, CI) needs no verifier and gets one NOT RUN row with the reason.")
   ask("reviewed", "evidence", ["sdlc:verifier", "sdlc:reviewer"], (spec) => bareRows(spec).length > 0, (spec) =>
     `${join(dirname(spec), "review.md")} says PASS without anything that shows it, in these rows: ${bareRows(spec).join("; ")}. After the PASS, name the command and what it printed, or the picture, or write NOT RUN with the reason.`)
   return out
@@ -1558,7 +1558,12 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
 const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
-  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets", "routes", "upstreams"])
+  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets", "routes", "upstreams", "testRun"])
+
+export const isTestRun = (t) =>
+  (typeof t?.glob === "string" ? Boolean(t.glob.trim()) : Array.isArray(t?.glob) && t.glob.length > 0 && t.glob.every((x) => typeof x === "string" && Boolean(x.trim()))) &&
+  typeof t?.run === "string" && t.run.includes("{files}") &&
+  (t.cwd === undefined || (typeof t.cwd === "string" && Boolean(t.cwd.trim())))
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
  *  shows up before the agent trips on it. Silent (no tokens) when the config is healthy. */
@@ -1579,6 +1584,8 @@ export function configProblems(root, c, home = homedir()) {
     out.push("verifyFast: set a non-empty quick command and keep verify for the full handoff check")
   if (c.skills !== undefined && skillMap(c).length !== (Array.isArray(c.skills) ? c.skills.length : -1))
     out.push("skills: must be a list of { glob: string or list of strings, skill: string }; the malformed entries are ignored")
+  if (c.testRun !== undefined && !(Array.isArray(c.testRun) && c.testRun.every(isTestRun)))
+    out.push("testRun: must be a list of { glob, run, cwd? } with {files} in run")
   if (c.upstreams !== undefined && !(Array.isArray(c.upstreams) && c.upstreams.every(isUpstream)))
     out.push("upstreams: must be a list of { repo: string, path?: string }; the malformed entries are ignored")
   if ((c.approve ?? []).some((a) => a?.preview !== undefined && (typeof a.preview !== "string" || !a.preview.trim())))
@@ -1611,7 +1618,7 @@ function driftProblems(root, c) {
     return out // not a git repo: nothing to match globs against
   }
   const list = (x) => (Array.isArray(x) ? x : [])
-  const globs = unique([...skillMap(c), ...list(c.check), ...list(c.protect)].flatMap((x) => x?.glob ?? []).concat(c.riskyPaths ?? []))
+  const globs = unique([...skillMap(c), ...list(c.check), ...list(c.testRun), ...list(c.protect)].flatMap((x) => x?.glob ?? []).concat(c.riskyPaths ?? []))
   // `dir/**` over a folder that exists is live even when all it holds is ignored or dot files (built jars, a .gitkeep)
   const folder = (g) => g.endsWith("/**") && existsSync(join(root, g.slice(0, -3)))
   const dead = globs.filter((g) => typeof g === "string" && !files.some((file) => matchesGlob(file, g)) && !folder(g) && !gitIgnored(root, join(root, g)))
@@ -1621,7 +1628,7 @@ function driftProblems(root, c) {
 
 /** The first program of each configured command that the hooks' shell cannot find. Looked up, never run. */
 function missingPrograms(root, c) {
-  const cmds = [c.verify, c.verifyFast, ...(Array.isArray(c.check) ? c.check.map((k) => k?.run) : [])]
+  const cmds = [c.verify, c.verifyFast, ...[c.check, c.testRun].flatMap((x) => (Array.isArray(x) ? x.map((k) => k?.run) : []))]
   const names = cmds.map((x) => typeof x === "string" ? x.trim().replace(/^(\w+=\S*\s+)+/, "").split(/[\s;&|]/)[0] : "")
   return unique(names).filter((x) => /^[\w./-]+$/.test(x) && !run(`command -v ${x}`, root, c, 10_000).ok).map((x) => `program not found: ${x}`)
 }

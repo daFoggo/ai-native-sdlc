@@ -1,6 +1,7 @@
 {
   "verify": "pnpm test",
   "check": [{ "glob": "{hooks,skills}/**/*.mjs", "run": "node --check {file}" }],
+  "testRun": [{ "glob": "skills/sdlc/scripts/*.test.mjs", "run": "node --import ./test-tmp.mjs --test {files}" }],
   "protect": [{ "glob": "hooks/fixtures/**", "reason": "payloads captured from real hosts: capture them again, never hand-edit" }],
   "tests": ["**/*.test.mjs"],
   "artifacts": "docs/sdlc",

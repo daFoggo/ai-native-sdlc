@@ -8,6 +8,8 @@
 //   node review-package.mjs <base> --since <snapshot>  the fix only: what changed since the snapshot an earlier
 //                                                      package printed (scoped R2/R3), so a re-review never re-reads
 //                                                      the whole change
+// With `testRun` in sdlc.json it also takes the added lines out one by one and names those that no changed test
+// notices (unguarded.mjs, at most 90 seconds), in the package and on stderr.
 
 import { execFileSync } from "node:child_process"
 import { copyFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs"
@@ -82,7 +84,7 @@ function snapshot(git, root) {
   }
 }
 
-function main() {
+async function main() {
   const args = process.argv.slice(2)
   const at = args.indexOf("--since")
   const since = at >= 0 ? args.splice(at, 2)[1] : null
@@ -116,6 +118,13 @@ function main() {
   const artifacts = `${gitPath(String(config.artifacts ?? "docs/sdlc"))}/`
   const docs = files.filter((f) => f.startsWith(artifacts))
   const diff = run("diff", CONTEXT, range, "--", ".", ...[...big, ...docs].map((f) => `:(exclude,literal)${f}`))
+  let alone = ""
+  try {
+    // Imported here: it needs the hooks' shell, and the hooks import this file.
+    if (config.testRun) alone = await (await import("./unguarded.mjs")).unguarded({ root, config, from, to, git: run })
+  } catch (e) {
+    alone = `## Lines no changed test notices\nNot tried: ${e.message}` // never in the way of the package itself
+  }
   const parts = [
     `# Review package ${since ? `fix since ${since.slice(0, 9)}` : head ? range : `${base.slice(0, 9)}..working tree`}`,
     `Repo: ${root}\nSnapshot: ${to} (for the next round: review-package.mjs ${base} --since ${to})\n` +
@@ -126,12 +135,14 @@ function main() {
     `## Stat\n${run("diff", "--stat", range)}`,
     big.length ? `## Not inlined (binary or over ${MAX_FILE_LINES} changed lines; read them if they matter)\n${big.join("\n")}` : "",
     docs.length ? `## Listed, not inlined (artifacts reach you by path)\n${docs.join("\n")}` : "",
+    alone,
     ...rules.map((r) => `## Rule: ${r.name}\n${r.text}`),
     `## Diff\n${diff || "(no changes)"}`,
   ]
   const short = (r) => run("rev-parse", "--short", r).trim()
   const out = join(tmpdir(), `sdlc-review-${short(from)}-${short(to)}.md`)
   writeFileSync(out, parts.filter(Boolean).join("\n\n"))
+  if (alone) console.error(alone) // the author reads it before the reviewer does
   console.log(out)
 }
 

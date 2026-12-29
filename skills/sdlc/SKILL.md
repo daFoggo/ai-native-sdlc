@@ -133,16 +133,24 @@ a host with no subagents gets the same file in a new session. Package the change
 `node <this skill dir>/scripts/review-package.mjs <base>` prints a file with everything since `<base>` (committed or
 not, new files included) and the rule cards that bind it.
 
-**With R1, on lane L or a change whose spec `riskyPaths` made you save, when the behavior is runnable** (a UI, an API, a
-CLI), check it by using it. Dispatch the verifier and R1
+**Read what it says before you dispatch.** In a repo with `testRun` in sdlc.json the script also undoes each change, one at a
+time, in a temporary copy, and runs the changed tests again. This takes at most about 90 seconds. Each line it names is one that no
+changed test notices: add the case that turns red without it, delete the line, or keep it because it cannot matter
+or another test guards it, and say which in the spec. Then package again if you changed something. `Not tried` and `Left out` are not proof. It undoes
+only what is there: it cannot see a case that the code and the tests both forgot, nor a test that is red for the wrong reason.
+
+**No verifier for a change that nobody can use**: tooling, tests, CI, lint rules, docs, code brought in from an upstream
+that changes no page or answer, a refactor. This holds in every lane. R1 and the verify command cover it, and `## Proof` has one `NOT RUN` row with that reason.
+
+**With R1, on lane L or a change whose spec `riskyPaths` made you save, when a user can meet the behavior** (a page, a public API, a
+shipped CLI), check it by using it. Dispatch the verifier and R1
 together on the same tree, and edit nothing until both report. On Claude Code dispatch
 the `sdlc:verifier` agent; elsewhere a fresh subagent whose instructions are [references/verifier.md](references/verifier.md),
 on a mid-tier model. Pass the spec path, the plan path when there is one, and nothing else. Every `FAIL` joins
 R1's findings in the same fix pass (a test that failed first, as for any bug). Code changed for a `FAIL` always gets a scoped
 R2, also when R1 was clean, with the failed IDs in its list of findings. Rerun the verifier beside that R2 with the same
 IDs added, and save its reports to `review.md` as a `## Proof` table: requirement, PASS / FAIL / NOT RUN, evidence. A `PASS`
-names what was run and what came out (a command with its result, or a picture); Stop asks for it. A change
-with nothing to run has one `NOT RUN` row with the reason. The verifier is not a review round and does not count toward the three.
+names what was run and what came out (a command with its result, or a picture); Stop asks for it. The verifier is not a review round and does not count toward the three.
 
 1. **R1, full.** Dispatch the reviewer with the package path (one per repo the change touches), the spec and plan
    paths, `mode: full`, and nothing else: no summary of the change and no claims about the environment ("no CDN in
@@ -163,10 +171,9 @@ with nothing to run has one `NOT RUN` row with the reason. The verifier is not a
    too, created for it), and update it after each round: a compaction keeps files, not the findings in chat.
 3. **R2, scoped.** Package the fix only: `review-package.mjs <base> --since <snapshot>`, where `<snapshot>` is the
    `Snapshot:` line of the R1 package. Dispatch with `mode: scoped`, that package and the open findings only (R1's, and the verifier's `FAIL`s).
-   Every fix pass that changes code gets one, also a pass that only fixes Minors: a fix is new code, and a fault it
-   brings is found nowhere else.
-4. The loop is done when the scoped review of the last fix pass has no Must and no Should. Its own Minors are then fixed
-   without another round, unless a fix carries new logic; at the cap such a Minor goes to the user instead. Still open after R2: one more fix pass, then **R3, scoped**, the last one, packaged `--since` the R2 snapshot.
+   A fix pass for a Must, a Should or a `FAIL` always gets one: a fix is new code. **Minors alone never cost a round**, after R1 or
+   later: fix them, with the test first where one carries logic, run the verify command, and the loop is done.
+4. The loop is done when the last review has no Must and no Should and its Minors are fixed. Still open after R2: one more fix pass, then **R3, scoped**, the last one, packaged `--since` the R2 snapshot.
 5. Anything open at the task's cap stops the loop: hand it to the user with your rulings. A fourth round does not
    converge; the problem is in the plan or the spec.
 

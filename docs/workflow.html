@@ -65,7 +65,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <div class="box wait" style="left:512px;top:16px;width:160px;height:80px"><b>Approve the spec</b><span>you see how the fresh reader understood it</span><span class="only-narrow">Only lane L and risky lane M.</span></div>
 <div class="box" style="left:704px;top:144px;width:160px;height:80px"><b>Plan and build</b><span>new logic starts with a test that fails</span></div>
 <div class="box fresh" style="left:896px;top:272px;width:160px;height:80px"><b>Review the code</b><span>L or risky M: another agent also tries it</span></div>
-<div class="box" style="left:1088px;top:144px;width:160px;height:80px"><b>Fix, hand off</b><span>each code fix is reviewed again</span><span class="only-narrow">Up to 3 review rounds in all.</span></div>
+<div class="box" style="left:1088px;top:144px;width:160px;height:80px"><b>Fix, hand off</b><span>each serious fix is reviewed again</span><span class="only-narrow">Up to 3 review rounds in all.</span></div>
 <div class="box you" style="left:1088px;top:16px;width:160px;height:80px"><b>Look at the result</b><span>commit and push only when you ask</span></div>
 </div>
 <div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box you"></i>You</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M</span></div>
@@ -83,12 +83,12 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <table><thead><tr><th scope="col">Lane</th><th scope="col">When</th><th scope="col">Spec</th><th scope="col">Fresh reader</th><th scope="col">Your approval</th><th scope="col">Plan</th><th scope="col">Review</th><th scope="col">Trial run</th></tr></thead><tbody>
 <tr><th scope="row">S</th><td>Text, settings, styling, a rename: no new logic</td><td data-h="Spec">no</td><td data-h="Fresh reader">no</td><td data-h="Your approval">no</td><td data-h="Plan">no</td><td data-h="Review">no</td><td data-h="Trial run">no</td></tr>
 <tr><th scope="row">M</th><td>A feature or fix inside one area</td><td data-h="Spec">in chat, with a copy saved for the reviewer</td><td data-h="Fresh reader">no</td><td data-h="Your approval">no</td><td data-h="Plan">in chat</td><td data-h="Review">yes</td><td data-h="Trial run">no</td></tr>
-<tr><th scope="row">M, risky</th><td>Like M, with new logic in a file the repo lists under <code>riskyPaths</code> (sign-in, money, database changes)</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">in chat</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if it can run</td></tr>
-<tr><th scope="row">L</th><td>Several areas, or a large new part</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">saved</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if it can run</td></tr>
+<tr><th scope="row">M, risky</th><td>Like M, with new logic in a file the repo lists under <code>riskyPaths</code> (sign-in, money, database changes)</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">in chat</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if a user can use it</td></tr>
+<tr><th scope="row">L</th><td>Several areas, or a large new part</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">saved</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if a user can use it</td></tr>
 </tbody></table>
 <p style="margin-top:1.25rem"><b>A bug fix is not a lane.</b> It takes the lane that fits, and its build starts differently: the agent finds the real input that caused the bug, writes a test from it and sees that test fail. Then it locks the test files the repo lists and fixes the code, not the test.</p>
 
-<h2>The review loop</h2><p>A closer look at “Review the code” and “Fix, hand off”. A fix is new code, so it is reviewed too, but the recheck reads only the fix. Three rounds is the limit, not the goal.</p>
+<h2>The review loop</h2><p>A closer look at “Review the code” and “Fix, hand off”. A fix for a serious finding is reviewed again, reading only the fix; small points alone never cost a round. Three rounds is the limit, not the goal.</p>
 <div class="draw" style="--h:368px">
 <svg viewBox="0 0 1280 368" aria-hidden="true">
 <path class="plain" d="M176,112H200Q208,112 208,120V172"/><path class="plain some" d="M176,232H200Q208,232 208,224V172"/><circle cx="208" cy="172" r="4"/><path d="M208,172H240"/>
@@ -98,7 +98,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <text x="406" y="162">YES</text><text x="322" y="100" class="l">NO</text><text x="1048" y="162">NO</text><text x="724" y="54">YES, FIX AGAIN</text><text x="948" y="258" class="l h">YES, AFTER ROUND 3</text>
 </svg>
 <div class="box fresh" style="left:0;top:72px;width:176px;height:80px"><b>Round 1: review it</b><span>one agent reads the whole change</span></div>
-<div class="box fresh" style="left:0;top:192px;width:176px;height:80px"><b>Try it</b><span>another agent uses it, at the same time; not a round</span><span class="only-narrow">Only lane L and risky lane M, if it can run.</span></div>
+<div class="box fresh" style="left:0;top:192px;width:176px;height:80px"><b>Try it</b><span>another agent uses it, at the same time; not a round</span><span class="only-narrow">Only lane L and risky lane M, when a user can meet the behavior.</span></div>
 <div class="box diamond" style="left:264px;top:140px;width:96px;height:64px"><b>Anything found?</b><span class="only-narrow">No: hand off.</span></div>
 <div class="box" style="left:432px;top:132px;width:160px;height:80px"><b>Fix in one pass</b><span>everything found, small points too</span></div>
 <div class="box fresh" style="left:640px;top:132px;width:176px;height:80px"><b>Recheck the fix</b><span>round 2, then round 3 if needed</span></div>
@@ -106,10 +106,10 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <div class="box wait end" style="left:856px;top:280px;width:160px;height:72px"><b>You decide</b><span>there is no round 4</span></div>
 <div class="box end" style="left:1088px;top:132px;width:160px;height:80px"><b>Hand off</b><span>with the result and what was not fixed</span></div>
 </div>
-<div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M, if it can run</span></div>
+<div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M, when a user can meet it</span></div>
 <table class="two"><thead><tr><th scope="col">Less common</th><th scope="col">What happens</th></tr></thead><tbody>
 <tr><th scope="row">Something failed when tried</th><td>It is fixed with the rest, then tried again beside round 2, also when the reviewer found nothing.</td></tr>
-<tr><th scope="row">A recheck finds only small points</th><td>They are fixed without another round, unless a fix has new logic. After the last round, such a point goes to you.</td></tr>
+<tr><th scope="row">A review finds only small points</th><td>Small points alone never cost another round, after round 1 or later: they are fixed (test first if a fix carries logic), verified, and the loop is done.</td></tr>
 <tr><th scope="row">The agent disagrees with a finding</th><td>It may reject it, with a reason the reviewer could have checked, and tells you at the end. If the reason is only in your conversation, you decide.</td></tr>
 <tr><th scope="row">The reviewer’s reply has no totals line</th><td>That review did not happen. It is sent once more, not counted as a round. If that fails too, the agent stops and tells you.</td></tr>
 <tr><th scope="row">You ask for something new meanwhile</th><td>It becomes its own change with its own rounds, after this one, unless you want it in here.</td></tr>

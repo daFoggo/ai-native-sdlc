@@ -2268,3 +2268,12 @@ test("upstreams: a malformed entry is reported and ignored", () => {
     assert.deepEqual(repeatedLessons(root, { upstreams }), [])
   }
 })
+
+test("testRun: valid entries pass and malformed entries are reported", () => {
+  const root = repo({})
+  const home = homeFor()
+  assert.deepEqual(configProblems(root, { testRun: [{ glob: "**/*.test.mjs", run: "node --test {files}" }, { glob: ["a/*.test.ts", "b/*.test.ts"], cwd: "pkg", run: "vitest run {files}" }] }, home), [])
+  for (const testRun of ["node {files}", {}, [null], [{ glob: "", run: "node {files}" }], [{ glob: 1, run: "node {files}" }], [{ glob: "*.test.mjs", run: "node" }], [{ glob: "*.test.mjs", run: "node {files}", cwd: " " }], [{ glob: "*.test.mjs", run: "node {files}", cwd: 1 }]]) {
+    assert.match(configProblems(root, { testRun }, home).join(), /^testRun: must be a list/, JSON.stringify(testRun))
+  }
+})

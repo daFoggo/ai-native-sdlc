@@ -8,6 +8,13 @@
       "run": "<fast per-file check, {file} is relative to cwd>"
     }
   ],
+  "testRun": [
+    {
+      "glob": "src/**/*.test.ts",
+      "cwd": ".",
+      "run": "<runs only {files} and stops at the first failure, e.g. pnpm exec vitest run --bail 1 {files}>"
+    }
+  ],
   "protect": [
     {
       "glob": "<vendored or generated path>/**",

@@ -28,6 +28,7 @@ JavaScript regular expressions, and globs are relative to the repo root.
 | `verifyTimeout` | seconds | Limit for `verify`. Default and maximum 540, shared by all repos of the session. |
 | `verifyIgnore` | globs | Changes that need no verify run. Default: `**/*.md` and the artifacts folder. |
 | `check` | `[{glob, run, cwd?, timeout?}]` | Commands run after a matching file changes. `{file}` in `run` is one file; `{files}` is every matching file of the tool call, in one run. Default timeout 15 seconds; all checks of one tool call share 15 seconds. |
+| `testRun` | `[{glob, run, cwd?}]` | How to run only some test files: `{files}` in `run` is the changed files that match `glob`, relative to `cwd`. With it, the review package [undoes each change](#undoing-each-change). Leave out tests that need a browser or take over 30 seconds. |
 | `pathPrepend` | folders | Added to the front of `PATH` for these commands. |
 
 ### Guards
@@ -208,8 +209,28 @@ Two scripts in `skills/sdlc/scripts/`, run inside a repo:
 
 | Script | What it does |
 |---|---|
-| `review-package.mjs <base>` | Writes the change since `<base>`, and the rule cards that apply, to one file for the reviewer. `--since <snapshot>` packages only the fix; `--snapshot` marks a start on a dirty tree. |
+| `review-package.mjs <base>` | Writes the change since `<base>`, and the rule cards that apply, to one file for the reviewer. `--since <snapshot>` packages only the fix; `--snapshot` marks a start on a dirty tree. With `testRun` it also [undoes each change](#undoing-each-change). |
 | `metrics.mjs [since]` | Prints figures from git history, such as the time from spec to plan and how often the plan changed. |
+
+### Undoing each change
+
+A test that stays green when the code it guards is gone proves nothing. With `testRun` set, `review-package.mjs` looks for that
+before a reviewer does. In a temporary worktree of the change it takes out each added line, puts the old lines back in
+each replaced block, one at a time, and runs the changed test files after each. What stays green is printed on stderr and stands in the package.
+
+```json
+"testRun": [
+  { "glob": "packages/auth/src/**/*.test.ts", "cwd": "packages/auth", "run": "pnpm exec vitest run --bail 1 {files}" }
+]
+```
+
+- It stops after 90 seconds and says what it did not reach. Conditions, `return` and `throw` go first. Stopping at the first
+  red test (`--bail 1`) makes it much faster.
+- Your checkout is only read. The copy links to its `node_modules`; other languages need their packages where the command finds them.
+- A test file that is red in a clean copy, or slower than 30 seconds, is named and left out. So is code that no changed test loads.
+- A line it names may be guarded by a test that did not change, or may not matter. It runs changed tests only.
+- It does not see a case that both code and tests forgot, a test that fails for the wrong reason, a test that fails by chance,
+  a statement over several lines that was only added, or a removed line.
 
 ## What is stored
 
