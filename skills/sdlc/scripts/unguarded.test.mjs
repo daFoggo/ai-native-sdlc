@@ -15,7 +15,7 @@ const RUN = [{ glob: "**/*.test.mjs", run: "node {files}" }]
 /** A repo with `before` committed and `after` in its working tree; `pack()` packages it. */
 function change(before, after, testRun = RUN, extra = {}) {
   const root = mkdtempSync(join(tmpdir(), "sdlc-undo-"))
-  const git = (...a) => execFileSync("git", ["-c", "user.email=e@x", "-c", "user.name=e", ...a], { cwd: root, encoding: "utf8" })
+  const git = (...a) => execFileSync("git", ["-c", "core.autocrlf=false", "-c", "user.email=e@x", "-c", "user.name=e", ...a], { cwd: root, encoding: "utf8" })
   const write = (files) => {
     for (const [f, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, f)), { recursive: true })
@@ -27,6 +27,10 @@ function change(before, after, testRun = RUN, extra = {}) {
   git("add", "-A")
   git("commit", "-qm", "init")
   write(after)
+  const commit = () => {
+    git("add", "-A")
+    git("commit", "-qm", "after")
+  }
   const temp = mkdtempSync(join(tmpdir(), "sdlc-temp-"))
   const pack = async () => {
     const env = { ...process.env, TMPDIR: temp, TMP: temp, TEMP: temp }
@@ -34,12 +38,13 @@ function change(before, after, testRun = RUN, extra = {}) {
     const { stdout, stderr } = await promisify(execFile)("node", [SCRIPT, "HEAD"], { cwd: root, encoding: "utf8", env })
     return { said: stderr, text: readFileSync(stdout.trim(), "utf8") }
   }
-  return { root, git, temp, pack }
+  return { root, git, temp, commit, pack }
 }
 const uses = (from, body) => `import { test } from "node:test"\nimport assert from "node:assert/strict"\nimport * as m from "${from}"\ntest("t", () => {\n${body}\n})\n`
+const hang = (out) => `import { spawn } from "node:child_process"\nimport { writeFileSync } from "node:fs"\nconst c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })\nwriteFileSync(${JSON.stringify(out)}, String(c.pid))\nsetInterval(() => {}, 1000)\n`
 
 // Side by side: each one waits for its own processes.
-describe("in a repo", { concurrency: 3 }, () => {
+describe("in a repo", { concurrency: 6 }, () => {
   test("names the added line that no changed test notices, and only that one", async () => {
     const { root, git, pack } = change(
       { "a.mjs": "export function f(n) {\n  return n\n}\n" },
@@ -105,56 +110,68 @@ describe("in a repo", { concurrency: 3 }, () => {
   })
 
   test("code with no changed test is said, and a repo without testRun or a change without code is left alone", async () => {
-    assert.match((await change({}, { "a.mjs": "f()\n" }).pack()).said, /changes no test file/)
-    assert.equal((await change({}, { "a.md": "x\n" }).pack()).said, "")
-    const off = await change({}, { "a.mjs": "f()\n", "a.test.mjs": "" }, null).pack()
+    const [noTest, docOnly, off] = await Promise.all([
+      change({}, { "a.mjs": "f()\n" }).pack(),
+      change({}, { "a.md": "x\n" }).pack(),
+      change({}, { "a.mjs": "f()\n", "a.test.mjs": "" }, null).pack(),
+    ])
+    assert.match(noTest.said, /changes no test file/)
+    assert.equal(docOnly.said, "")
     assert.equal(off.said, "")
     assert.doesNotMatch(off.text, /No changed test|no changed test/)
   })
 
   test("changed test files outside testRun are named instead of claiming no test changed", async () => {
-    const onlySkipped = await change(
+    const testRun = [{ glob: "fast/*.test.mjs", run: "node {files}" }]
+    const repo = change(
       { "a.mjs": "export const f = () => 1\n" },
       { "a.mjs": "export function f() {\n  return 2\n}\n", "slow.test.mjs": "console.log('ok')\n" },
-      [{ glob: "fast/*.test.mjs", run: "node {files}" }],
+      testRun,
       { tests: ["**/*.test.mjs"] },
-    ).pack()
-    assert.match(onlySkipped.said, /Nothing was tried\./)
-    assert.match(onlySkipped.said, /Left out, outside testRun: slow\.test\.mjs/)
-    assert.doesNotMatch(onlySkipped.said, /changes no test file/)
+    )
+    repo.commit()
+    const out = await unguarded({ root: repo.root, config: { testRun, tests: ["**/*.test.mjs"] }, from: "HEAD~1", to: "HEAD", git: repo.git })
+    assert.match(out, /Nothing was tried\./)
+    assert.match(out, /Left out, outside testRun: slow\.test\.mjs/)
+    assert.doesNotMatch(out, /changes no test file/)
+  })
 
-    const mixed = await change(
+  test("changed test files outside testRun are still noted when another suite runs", async () => {
+    const testRun = [{ glob: "fast/*.test.mjs", run: "node {files}" }]
+    const repo = change(
       { "a.mjs": "export const f = () => 1\n" },
       {
         "a.mjs": "export function f() {\n  return 2\n}\n",
         "fast/a.test.mjs": uses("../a.mjs", "assert.equal(m.f(), 2)"),
         "slow.test.mjs": "console.log('ok')\n",
       },
-      [{ glob: "fast/*.test.mjs", run: "node {files}" }],
+      testRun,
       { tests: ["**/*.test.mjs"] },
-    ).pack()
-    assert.match(mixed.said, /1 of 1 changes were undone/)
-    assert.match(mixed.said, /Left out, outside testRun: slow\.test\.mjs/)
+    )
+    repo.commit()
+    const out = await unguarded({ root: repo.root, config: { testRun, tests: ["**/*.test.mjs"] }, from: "HEAD~1", to: "HEAD", git: repo.git })
+    assert.match(out, /1 of 1 changes were undone/)
+    assert.match(out, /Left out, outside testRun: slow\.test\.mjs/)
   })
 
   test("filenames with $$ are not expanded by replaceAll", async () => {
-    const { said } = await change(
+    const repo = change(
       { "a.mjs": "export const f = () => 1\n" },
       { "a.mjs": "export function f() {\n  return 2\n}\n", "a$$b.test.mjs": uses("./a.mjs", "assert.equal(m.f(), 2)") },
-    ).pack()
-    assert.match(said, /1 of 1 changes were undone/)
-    assert.doesNotMatch(said, /stay green|Left out/)
+    )
+    repo.commit()
+    const out = await unguarded({ root: repo.root, config: { testRun: RUN }, from: "HEAD~1", to: "HEAD", git: repo.git })
+    assert.match(out, /1 of 1 changes were undone/)
+    assert.doesNotMatch(out, /stay green|Left out/)
   })
 
-  test("a slow suite and its grandchild are killed and reported, and SIGINT cleans up the running tree", async () => {
+  test("a slow suite and its grandchild are killed and reported", async () => {
     const pidFile = join(mkdtempSync(join(tmpdir(), "sdlc-pid-")), "child.pid")
-    const hang = (out) => `import { spawn } from "node:child_process"\nimport { writeFileSync } from "node:fs"\nconst c = spawn(process.execPath, ["-e", "setInterval(() => {}, 1000)"], { stdio: "ignore" })\nwriteFileSync(${JSON.stringify(out)}, String(c.pid))\nsetInterval(() => {}, 1000)\n`
     const slow = change(
       { "a.mjs": "export const f = () => 1\n" },
       { "a.mjs": "export function f() {\n  return 2\n}\n", "slow.test.mjs": hang(pidFile) },
     )
-    slow.git("add", "-A")
-    slow.git("commit", "-qm", "slow")
+    slow.commit()
     const out = await unguarded({ root: slow.root, config: { testRun: RUN }, from: "HEAD~1", to: "HEAD", git: slow.git, budget: 6000 })
     assert.match(out, /Left out, slower than 2 seconds: slow\.test\.mjs/)
     const pid = Number(readFileSync(pidFile, "utf8").trim())
@@ -162,15 +179,15 @@ describe("in a repo", { concurrency: 3 }, () => {
     await new Promise((r) => setTimeout(r, 300))
     assert.throws(() => process.kill(pid, 0))
     assert.equal(slow.git("worktree", "list").trim().split("\n").length, 1)
+  })
 
-    // SIGINT while a test is running kills the child tree before removing the worktree.
+  test("SIGINT kills the running test process tree before removing the worktree", async () => {
     const sigPidFile = join(mkdtempSync(join(tmpdir(), "sdlc-pid-")), "sig.pid")
     const sigRepo = change(
       { "a.mjs": "export const f = () => 1\n" },
       { "a.mjs": "export function f() {\n  return 2\n}\n", "hang.test.mjs": hang(sigPidFile) },
     )
-    sigRepo.git("add", "-A")
-    sigRepo.git("commit", "-qm", "hang")
+    sigRepo.commit()
     const mod = new URL("./unguarded.mjs", import.meta.url).href
     const runner = `import { execFileSync } from "node:child_process"\nimport { existsSync, readFileSync } from "node:fs"\nimport { unguarded } from ${JSON.stringify(mod)}\nconst root = ${JSON.stringify(sigRepo.root)}\nconst git = (...a) => execFileSync("git", a, { cwd: root, encoding: "utf8" })\nconst t = setInterval(() => { if (existsSync(${JSON.stringify(sigPidFile)}) && readFileSync(${JSON.stringify(sigPidFile)}, "utf8").trim()) { clearInterval(t); process.emit("SIGINT") } }, 100)\nawait unguarded({ root, config: { testRun: ${JSON.stringify(RUN)} }, from: "HEAD~1", to: "HEAD", git, budget: 30_000 })\n`
     const res = await new Promise((done) => {
@@ -184,7 +201,7 @@ describe("in a repo", { concurrency: 3 }, () => {
     assert.equal(sigRepo.git("worktree", "list").trim().split("\n").length, 1)
   })
 
-  test("budget expiry names unreached files and does not count aborted mutations or baseline suites as guarded or slow", async () => {
+  test("budget expiry during mutations names unreached files and does not count an aborted run as guarded", async () => {
     const countFile = join(mkdtempSync(join(tmpdir(), "sdlc-cnt-")), "n")
     const slowMut = change(
       { "a.mjs": "export function f(n) {\n  return n\n}\n", "b.mjs": "export function g(n) {\n  return n\n}\n" },
@@ -194,38 +211,39 @@ describe("in a repo", { concurrency: 3 }, () => {
         "a.test.mjs": `import { existsSync, readFileSync, writeFileSync } from "node:fs"\nimport { f } from "./a.mjs"\nimport { g } from "./b.mjs"\nconst p = ${JSON.stringify(countFile)}\nconst n = existsSync(p) ? Number(readFileSync(p, "utf8")) + 1 : 1\nwriteFileSync(p, String(n))\nif (n > 1) await new Promise((r) => setTimeout(r, 30_000))\nif (f(-1) !== 0 || g(-1) !== 0) process.exit(1)\n`,
       },
     )
-    slowMut.git("add", "-A")
-    slowMut.git("commit", "-qm", "mut")
-    const mutOut = await unguarded({ root: slowMut.root, config: { testRun: RUN }, from: "HEAD~1", to: "HEAD", git: slowMut.git, budget: 4500 })
+    slowMut.commit()
+    const mutOut = await unguarded({ root: slowMut.root, config: { testRun: RUN }, from: "HEAD~1", to: "HEAD", git: slowMut.git, budget: 6000 })
     assert.match(mutOut, /0 of 3 changes were undone/) // the aborted mutation is not counted as guarded
     assert.match(mutOut, /Not tried, the time ended:.*\ba\.mjs/)
     assert.match(mutOut, /Not tried, the time ended:.*\bb\.mjs/)
     assert.equal(slowMut.git("worktree", "list").trim().split("\n").length, 1)
+  })
 
-    // Budget expiry during baseline suites: reported as Not tried (not slower than ...).
-    const t0 = Date.now()
-    const until = (offset) => `const ms = Math.min(1100, Math.max(0, ${t0 + offset} - Date.now()))\nif (ms > 0) await new Promise((r) => setTimeout(r, ms))\n`
-    const suites = [1, 2, 3, 4].map((i) => ({ glob: `s${i}.test.mjs`, run: "node {files}" }))
+  test("budget expiry during baseline suites reports Not tried instead of slower than", async () => {
+    const startFile = join(mkdtempSync(join(tmpdir(), "sdlc-start-")), "t0")
+    const until = (offset) => `import { readFileSync } from "node:fs"\nconst t0 = Number(readFileSync(${JSON.stringify(startFile)}, "utf8"))\nconst ms = Math.min(1150, Math.max(0, t0 + ${offset} - Date.now()))\nif (ms > 0) await new Promise((r) => setTimeout(r, ms))\n`
+    const suites = [1, 2, 3, 4, 5].map((i) => ({ glob: `s${i}.test.mjs`, run: "node {files}" }))
     const base = change(
       { "a.mjs": "export const f = () => 1\n" },
       {
         "a.mjs": "export function f() {\n  return 2\n}\n",
-        "s1.test.mjs": until(2000),
-        "s2.test.mjs": until(3500),
-        "s3.test.mjs": until(4800),
-        "s4.test.mjs": "await new Promise((r) => setTimeout(r, 30_000))\n",
+        "s1.test.mjs": until(1150),
+        "s2.test.mjs": until(2300),
+        "s3.test.mjs": until(3450),
+        "s4.test.mjs": until(4600),
+        "s5.test.mjs": "await new Promise((r) => setTimeout(r, 30_000))\n",
       },
       suites,
     )
-    base.git("add", "-A")
-    base.git("commit", "-qm", "base")
+    base.commit()
+    writeFileSync(startFile, String(Date.now()))
     const baseOut = await unguarded({ root: base.root, config: { testRun: suites }, from: "HEAD~1", to: "HEAD", git: base.git, budget: 6000 })
-    assert.match(baseOut, /Not tried, the time ended:.*\bs4\.test\.mjs/)
-    assert.doesNotMatch(baseOut, /Left out, slower than.*s4\.test\.mjs/)
+    assert.match(baseOut, /Not tried, the time ended:.*\bs5\.test\.mjs/)
+    assert.doesNotMatch(baseOut, /Left out, slower than.*s5\.test\.mjs/)
     assert.equal(base.git("worktree", "list").trim().split("\n").length, 1)
   })
 
-  test("an error inside unguarded still cleans up the worktree and links, and review-package writes Not tried", async () => {
+  test("an error inside unguarded still removes the worktree and review-package writes Not tried", async () => {
     const broken = change(
       { "package.json": "{}", "a.mjs": "export const f = () => 1\n" },
       { "a.mjs": "export function f() {\n  return 2\n}\n", "a.test.mjs": uses("./a.mjs", "assert.equal(m.f(), 2)") },
@@ -236,21 +254,24 @@ describe("in a repo", { concurrency: 3 }, () => {
     assert.match(text, /## Lines no changed test notices\nNot tried:/)
     assert.equal(broken.git("worktree", "list").trim().split("\n").length, 1)
     assert.deepEqual(readdirSync(broken.temp).filter((n) => n.startsWith("sdlc-lines-")), [])
+  })
 
-    // Error after junctions are created: links and target packages survive, worktree is pruned.
+  test("an error after creating junctions leaves installed packages and workspace targets intact", async () => {
     const linked = change(
       { "package.json": "{}", "lib/package.json": '{"name":"@w/lib","type":"module","exports":"./i.mjs"}', "lib/i.mjs": "export const f = () => 1\n" },
       { "lib/i.mjs": "export function f() {\n  return 2\n}\n", "a.test.mjs": uses("@w/lib", "assert.equal(m.f(), 2)") },
     )
-    linked.git("add", "-A")
-    linked.git("commit", "-qm", "linked")
+    linked.commit()
     mkdirSync(join(linked.root, "node_modules/@w"), { recursive: true })
+    mkdirSync(join(linked.root, "node_modules/dep"))
+    writeFileSync(join(linked.root, "node_modules/dep/keep.txt"), "x")
     symlinkSync(join(linked.root, "lib"), join(linked.root, "node_modules/@w/lib"), "junction")
     const failingGit = (...a) => {
       if (a[0] === "diff" && a.includes("-U0")) throw new Error("boom")
       return linked.git(...a)
     }
     await assert.rejects(() => unguarded({ root: linked.root, config: { testRun: RUN }, from: "HEAD~1", to: "HEAD", git: failingGit }), /boom/)
+    assert.ok(existsSync(join(linked.root, "node_modules/dep/keep.txt")))
     assert.ok(existsSync(join(linked.root, "node_modules/@w/lib/i.mjs")))
     assert.equal(linked.git("worktree", "list").trim().split("\n").length, 1)
   })
