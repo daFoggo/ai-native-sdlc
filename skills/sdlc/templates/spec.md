@@ -2,7 +2,14 @@
 Status: draft | approved | lane M (only the reviewer reads it). Source: <conversation, ticket, incident, breached check>. Record: <ticket ID, or none>
 
 ## Intent
-<The problem in the originator's words, who it hurts, the outcome they would see, constraints, out of scope.>
+> <The request word for word, in its own language: each message or issue text that states or changes it. From a
+> long issue, the parts that ask for or limit something, and a link. When nobody wrote a request, the alert or the failing output.>
+
+<Source of the quote. A later one goes below it with what it replaces; earlier quotes stay. `[...]` for what is not about the request,
+`[removed]` for secrets and personal data.>
+
+<Then in your own words, two or three sentences: the problem, who it hurts, the outcome they would see. Constraints. Out of
+scope, with everything the quotes ask for that this spec leaves out.>
 
 ## Requirements
 <Numbered, each testable. Exact values (limits, formats, copy) written verbatim. End each with

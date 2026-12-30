@@ -37,7 +37,13 @@ gates. The repo's `sdlc.json` (in `.agents/` or `.claude/`) holds its settings; 
 Lane L and risky lane M save them in `<artifacts>/YYYY-MM-DD-<slug>/`, from [templates/](templates/). Plain lane M keeps both in chat.
 Before lane L's spec or plan, and before any bug or new page, load the skill for that stage ([providers](references/providers.md)).
 
-**`spec.md`**: the intent in the user's words, numbered requirements, the design, and what is unsure (**Areas of concern**).
+**`spec.md`**: the intent, numbered requirements, the design, and what is unsure (**Areas of concern**).
+- `## Intent` opens with the request word for word, written before anything else: each message or issue text that states or changes it, in
+  order, as a `>` quote with its source, in its own language, never reworded or translated. A later message is added below with what it
+  replaces; earlier quotes stay. Leave out what is not about the request as `[...]`, and replace secrets and personal data with `[removed]`.
+  From a long issue, quote the parts that ask for or limit something and link the rest. When nobody wrote a request, quote the alert or the
+  failing output. Then the problem and the outcome in two or three
+  sentences of your own. What the quotes ask for and the spec leaves out is named as out of scope.
 - Each requirement names the check that proves it, at the highest public surface that reaches it: the page, the endpoint, the command.
 - Name the one fact the change is safe because of, and prove it by running real code. An outside service's shape comes from a real
   response. What you could not prove is written `unproven`, with the check that will settle it, or
@@ -75,7 +81,7 @@ before the next one starts. Update the plan in the same commit when the build de
 
 1. **R1, full, always**, by a reviewer with a fresh context: `sdlc:reviewer`. The prompt holds `mode: full`, the package path, the spec and plan
    paths, the folder of picture pairs when there is one, and nothing else: a claim of yours would be taken as checked. Plain lane M
-   first writes its restatement and requirements as `spec.md` with `Status: lane M`.
+   first writes the quoted request, its restatement and its requirements as `spec.md` with `Status: lane M`.
 2. **The verifier, beside R1**, for lane L and risky lane M: `sdlc:verifier`, with the spec and plan paths, uses the change like its first
    user. **None, in any lane, for a change nobody can use yet**: tooling, tests, CI, docs, a refactor, a function no page, API or
    command reaches. Its report becomes `## Proof` in `review.md`: requirement, PASS / FAIL / NOT RUN, evidence. A PASS names what was run

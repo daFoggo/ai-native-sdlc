@@ -1,7 +1,7 @@
 {
   "name": "sdlc",
   "displayName": "sdlc",
-  "version": "0.14.0",
+  "version": "0.14.1",
   "description": "A development process for coding agents: steps that fit the size and risk of each change, review by a fresh agent in at most three rounds, and hooks that run each repo's own checks.",
   "logo": "assets/icon.png",
   "keywords": [
