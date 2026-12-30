@@ -958,13 +958,20 @@ export function repeatedLessons(root, c) {
 
 const recordsFile = (session) => join(tmpdir(), `sdlc-specs-${hashed(session)}`)
 
-/** Remembers a spec.md or review.md this session wrote. A spec already in HEAD was approved in an earlier change. */
-function noteRecord(root, rel, session) {
+/** Remembers a spec.md or review.md this session wrote, with the HEAD before it. A spec already in that HEAD was approved in an earlier change. */
+function noteRecord(root, rel, session, head) {
   const spec = rel.endsWith("spec.md")
-  if (spec && spawnSync("git", ["cat-file", "-e", `HEAD:./${rel}`], { cwd: root }).status === 0) return
+  if (spec && textAt(root, head, rel) !== null) return
   try {
-    appendFileSync(recordsFile(session), `${spec ? "spec" : "review"}\t${join(root, rel)}\n`)
+    appendFileSync(recordsFile(session), `${spec ? "spec" : "review"}\t${join(root, rel)}\t${head}\n`)
   } catch {} // costs only the reminder
+}
+const textAt = (dir, commit, rel) => {
+  try {
+    return gitOut(dir, "show", `${commit}:./${rel}`)
+  } catch {
+    return null // not in it
+  }
 }
 
 /** Whether a subagent of one of these types is still at work. One that died never gets `finished`, so a transcript
@@ -999,42 +1006,46 @@ function silentReviews(input, runs) {
     "If that was already the second try, stop the review loop and tell the user this review did not happen; do not call the change reviewed."]
 }
 
-/** The section `## <heading>` of a file, or "". */
-const section = (f, heading) => readFileSync(f, "utf8").split(/^## /m).slice(1).find((s) => s.startsWith(heading)) ?? ""
+/** The section "## <heading>" of a text, or "". */
+const section = (text, heading) => text.split(/^## /m).slice(1).find((s) => s.startsWith(heading)) ?? ""
 
 const PICTURE = /\.(png|jpe?g|webp|gif|avif|svg|mp4|webm)\b/i
-const WHAT_RAN = /`[^`]+`|\]\([^)]*\)|https?:\/\/\S+|[\w./\\-]+\.[a-z]\w{1,4}\b/i
+const WHAT_RAN = /(?:`[^`]+`|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+|[\w./\\-]+\.[a-z]\w{1,4}\b)(?::\d+)*/gi
+const OUTPUT = /`\s*(?:→|->|=>|:)\s*`/ // a command, then what it printed
+const JOINS = /^(and|or|with|plus|then|also|in|on|from|và|hoặc|với|rồi|cùng|ở|trong|trên)$/i
 /** Evidence is a picture, or what was run (a command, a link, a test file) with what came of it: words after it, or a number before it. */
 function showsResult(evidence) {
-  const ran = evidence.match(WHAT_RAN)
-  return PICTURE.test(evidence) || Boolean(ran && (/\d/.test(evidence.slice(0, ran.index)) || /[\p{L}\d]/u.test(evidence.slice(ran.index + ran[0].length))))
+  const at = evidence.search(WHAT_RAN)
+  const words = evidence.slice(at).replace(WHAT_RAN, " ").match(/[\p{L}\d]+/gu) ?? []
+  return PICTURE.test(evidence) || OUTPUT.test(evidence) || (at >= 0 && (/\d/.test(evidence.slice(0, at)) || words.some((w) => !JOINS.test(w))))
 }
-/** The PASS rows of a proof table whose evidence shows nothing. What stands before the result is the requirement. */
-const bareRows = (review) => section(review, "Proof").split(/\r?\n/).flatMap((line) => {
+/** The PASS rows of a proof table whose evidence shows nothing: [whole row, requirement]. What stands before the result is the requirement. */
+const bareRows = (text) => section(text, "Proof").split(/\r?\n/).flatMap((line) => {
   const row = line.match(/^\s*\|(.*?)\|(?:.*?\|)?\W*PASS\W*(?:\|(.*))?$/)
-  return row && !showsResult(row[2] ?? "") ? [row[1].trim()] : []
+  return row && !showsResult(row[2] ?? "") ? [[line.replace(/\s+/g, " ").trim(), row[1].trim()]] : []
 })
 
-/** For the records this session wrote, each once: `block` a PASS that shows nothing, `warn` in one line of a spec nobody else read. */
-function recordHolds(input) {
+/** What to say about the records this session wrote, each once. "review": a PASS that shows nothing. "spec": nobody else read it. */
+function recordNotes(input, kind) {
   const { session } = normalize(input)
   const file = recordsFile(session)
-  const seen = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [])
-  const out = { block: [], warn: [] }
-  const say = (to, kind, path, message) => {
-    appendFileSync(file, `${kind}\t${path}\n`) // before the message, so it can never repeat
-    trace({ ev: "lesson", kind, session, repo: repoOf(dirname(path)) })
-    to.push(message)
-  }
-  for (const [kind, path] of [...seen].map((l) => l.split("\t"))) {
-    if (!existsSync(path)) continue
-    if (kind === "review" && !seen.has(`evidence\t${path}`)) {
-      const rows = bareRows(path)
-      if (rows.length) say(out.block, "evidence", path, `${path} says PASS without what was run and its result, or a picture, in these rows: ${rows.join("; ")}. Add it after the PASS, or write NOT RUN with the reason.`)
-    }
-    if (kind === "spec" && !seen.has(`unread\t${path}`) && !/^\W*Status\W+lane M\b/i.test(readFileSync(path, "utf8").match(/^\W*Status\b.*$/im)?.[0] ?? "") &&
-      !/Points:\W*\d|\bnot run\b/i.test(section(path, "Fresh read")) && !stillRunning(input, ["sdlc:spec-reader"]))
-      say(out.warn, "unread", path, `${path} has no fresh read yet: nobody but its author has read it.`)
+  const lines = existsSync(file) ? readFileSync(file, "utf8").split("\n").map((l) => l.split("\t")) : []
+  const open = new Map(lines.filter(([k]) => k === kind).reverse().map(([, path, head]) => [path, head])) // the first HEAD noted wins
+  const out = []
+  for (const [path, head] of open) {
+    if (!existsSync(path) || lines.some(([k, p]) => k === `said ${kind}` && p === path)) continue
+    const text = readFileSync(path, "utf8")
+    let message
+    if (kind === "review") {
+      const old = new Set(bareRows(textAt(dirname(path), head, basename(path)) ?? "").map(([row]) => row))
+      const rows = bareRows(text).filter(([row]) => !old.has(row)).map(([, name]) => name)
+      if (rows.length) message = `${path} says PASS without what was run and its result, or a picture, in these rows: ${rows.join("; ")}. Add it after the PASS, or write NOT RUN with the reason.`
+    } else if (!/^\W*Status\W+lane M\b/i.test(text.match(/^\W*Status\b.*$/im)?.[0] ?? "") && !/Points:\W*\d|\bnot run\b/i.test(section(text, "Fresh read")) && !stillRunning(input, ["sdlc:spec-reader"]))
+      message = `${path} has no fresh read yet: nobody but its author has read it.`
+    if (!message) continue
+    appendFileSync(file, `said ${kind}\t${path}\n`) // before the message, so it can never repeat
+    trace({ ev: "lesson", kind: kind === "review" ? "evidence" : "unread", session, repo: repoOf(dirname(path)) })
+    out.push(message)
   }
   return out
 }
@@ -1128,14 +1139,14 @@ function seenOnce(session, key) {
 const inConflict = (abs) => /^<{7} [\s\S]*^>{7} /m.test(readFileSync(abs, "utf8"))
 
 /** Checks one existing file. `rules`: also return the rule cards it needs that this session has not seen. */
-export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS } = {}) {
+export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS, head } = {}) {
   if (!existsSync(abs)) return null
   const root = findRoot(dirname(abs))
   if (!root) return null
   markTouched(session, root)
   const config = loadConfig(root)
   const rel = posixRelative(root, abs)
-  if (/^(?!\.\.\/)[^/]+\/(spec|review)\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/sdlc"), abs))) noteRecord(root, rel, session)
+  if (/^(?!\.\.\/)[^/]+\/(spec|review)\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/sdlc"), abs))) noteRecord(root, rel, session, head ?? headOf(root))
   const out = []
   if (rules) {
     const cards = matchingRules(root, [rel]).filter((r) => !seenOnce(session, `${agent}:${root}:${r.name}`))
@@ -1270,7 +1281,7 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     }
     // A merge, cherry-pick, checkout or rebase writes files too, and those are nobody's edit here.
     const cmd = runnable(e.command)
-    const byGit = new Set(GIT_BRINGS.test(cmd) ? [...changed.unmerged, ...(GIT_STAGES.test(cmd) ? [] : changed.staged)] : [])
+    const byGit = new Set(GIT_BRINGS.test(cmd) ? [...changed.unmerged.filter((f) => existsSync(f) && inConflict(f)), ...(GIT_STAGES.test(cmd) ? [] : changed.staged)] : [])
     // A command that also committed leaves a clean tree: take what its own commits changed. Only commits on top of the old
     // HEAD, made since the command started, that the reflog calls `commit`: not a merge, a cherry-pick or others' work.
     const before = mark.heads?.[root]
@@ -1308,7 +1319,7 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     }
     if (written.length > MAX_BASH_FILES) continue // linting this many is verify's job
     for (const f of written) {
-      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline })
+      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline, head: before })
       if (m) msgs.push(m)
     }
     msgs.push(...batchChecks(written, { session: e.session, deadline }))
@@ -1812,6 +1823,7 @@ export const HOSTS = {
     },
     block: (m) => ({ json: { decision: "continue", reason: m } }),
     warn: (m) => ({ json: { decision: "continue", reason: m } }), // Stop's only channel; verify says it once
+    warnHolds: true, // and it reaches the agent, never the user
   },
 }
 
@@ -1902,10 +1914,8 @@ function main() {
     const { block, warn } = verify(input)
     const holds = block.length ? [`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`] : []
     try {
-      holds.push(...silentReviews(input, runs))
-      const records = recordHolds(input)
-      holds.push(...records.block)
-      warn.push(...records.warn)
+      holds.push(...silentReviews(input, runs), ...recordNotes(input, "review"))
+      if (!holds.length && !host.warnHolds) warn.push(...recordNotes(input, "spec")) // a line for the user, not the agent
     } catch {} // a mark we cannot write costs only the reminder
     if (holds.length) emit(host.block([...holds, ...(block.length ? [] : warn)].join("\n\n")))
     else if (warn.length) emit(host.warn(`sdlc: ${warn.join("\n\n")}`))

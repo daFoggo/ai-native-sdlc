@@ -1999,8 +1999,9 @@ test("a PASS in a proof table this session wrote names what ran and its result, 
   assert.equal(s.stop(), "")
   assert.match(rows("| 1 | PASS | works |\r").stop(), /: 1\./) // Windows line ends
   // what ran, with no result: the claim that was never tried
-  for (const bare of ["`npm test`", "ran `npm test`.", "drawer.spec.ts", "example page, `access.spec.ts`", "http://localhost:3000/users", "[the run](https://ci/runs/1)"]) assert.match(rows(`| 1 | PASS | ${bare} |`).stop(), /: 1\./, bare)
-  for (const fine of ["| 1 | PASS | http://localhost:3000/users lists both |", "| 1 | PASS | shots/HOME.PNG |", "| 1 | a | PASS | `npm test`: 3 pass |", "| 1 | PASS | 3 pass (`npm test`) |", "| 1 | PASS | `curl /x` → `200 OK` |",
+  for (const bare of ["`npm test`", "ran `npm test`.", "drawer.spec.ts", "example page, `access.spec.ts`", "http://localhost:3000/users", "[the run](https://ci/runs/1)",
+    "`npm test`, `pnpm check`", "`npm test` and `npm run lint`", "`a.spec.ts` và `b.spec.ts`", "a.spec.ts, b.spec.ts", "drawer.spec.ts:12"]) assert.match(rows(`| 1 | PASS | ${bare} |`).stop(), /: 1\./, bare)
+  for (const fine of ["| 1 | PASS | http://localhost:3000/users lists both |", "| 1 | PASS | shots/HOME.PNG |", "| 1 | a | PASS | `npm test`: 3 pass |", "| 1 | PASS | 3 pass (`npm test`) |", "| 1 | PASS | `curl /x` → `200 OK` |", "| 1 | PASS | `curl /x`: `200 OK` |", "| 1 | PASS | `npm test` and `npm run lint` pass |",
     "| 1 | PASS | drawer.spec.ts qua |", "| 1 | PASS | [picture](a.png) |", "| 1 | PASS | shots/home.png |", "| 1 | FAIL | broken |\n| 2 | NOT RUN | no phone |"]) assert.equal(rows(fine).stop(), "", fine)
 })
 
@@ -2061,6 +2062,48 @@ test("upstreams: a malformed entry is reported and ignored", () => {
   }
 })
 
+test("a spec nobody else read: the line waits until nothing holds the agent, and is not sent where only the agent would see it", () => {
+  const s = session({ verify: "test ! -f broken" })
+  s.file("docs/sdlc/x/spec.md", "# S\n")
+  s.file("broken", "1")
+  const failing = s.stop()
+  assert.match(failing, /verify command fails/)
+  assert.doesNotMatch(failing, /fresh read/)
+  rmSync(join(s.root, "broken"))
+  assert.match(JSON.parse(s.stop()).systemMessage, /no fresh read yet/) // not lost
+  const a = session({})
+  a.file("docs/sdlc/x/spec.md", "# S\n")
+  const stop = { conversationId: a.id, workspacePaths: [a.root], terminationReason: "NO_TOOL_CALL" }
+  const out = spawnSync("node", [SCRIPT, "verify", "antigravity"], { input: JSON.stringify(stop), encoding: "utf8", env: { ...process.env, SDLC_HOME: a.home } }).stdout
+  assert.deepEqual(JSON.parse(out), {})
+})
+
+test("proof rows from an earlier change are left alone; the session's own are judged, committed or not", () => {
+  const table = (...rows) => `## Proof\n\n| Requirement | Result | Evidence |\n| --- | --- | --- |\n${rows.join("\n")}\n`
+  const s = session({})
+  const file = join(s.root, "docs/sdlc/x/review.md")
+  mkdirSync(dirname(file), { recursive: true })
+  writeFileSync(file, table("| old | PASS | works |"))
+  gitc(s.root, "add", "-A"); gitc(s.root, "commit", "-qm", "earlier")
+  s.file("docs/sdlc/x/review.md", table("| old     | PASS | works |")) // only the formatter's padding
+  assert.equal(s.stop(), "")
+  s.file("docs/sdlc/x/review.md", table("| old | PASS | works |", "| new | PASS | works |"))
+  gitc(s.root, "commit", "-qam", "mine")
+  assert.match(s.stop(), /in these rows: new\./)
+
+  // written and committed by one shell command
+  const c = session({})
+  writeFileSync(join(c.root, "a.txt"), "1")
+  gitc(c.root, "add", "-A"); gitc(c.root, "commit", "-qm", "init")
+  const e = { cwd: c.root, session_id: c.id, tool_name: "Bash", tool_use_id: "c1", tool_input: { command: "write and commit" } }
+  said(c.home, "guard", e)
+  mkdirSync(join(c.root, "docs/sdlc/y"), { recursive: true })
+  writeFileSync(join(c.root, "docs/sdlc/y/review.md"), table("| mine | PASS | works |"))
+  gitc(c.root, "add", "-A"); gitc(c.root, "commit", "-qm", "mine")
+  said(c.home, "bash", e)
+  assert.match(c.stop(), /in these rows: mine\./)
+})
+
 // ---- Stop judges this session's own work; what git itself brings in is no edit ---------------------------------
 
 test("Stop says nothing about the lessons of a worktree this session only reviewed", () => {
@@ -2115,6 +2158,17 @@ test("the session's own change beside a git command is still an edit", () => {
   assert.match(gitRepo().shell("git cherry-pick -n up && echo bad mine > b.ts"), /check failed on b\.ts/)
   assert.match(gitRepo().shell("echo mine > vendor/x.ts && git add -A && git checkout -qb work"), /vendor\/x\.ts is protected/)
   assert.match(gitRepo().shell("echo mine > vendor/x.ts && git add -A && echo 'now git merge'"), /vendor\/x\.ts is protected/)
+})
+
+test("a conflict the same command resolved is the session's edit; one still open is not", () => {
+  const r = gitRepo()
+  for (const f of ["a.ts", "vendor/x.ts"]) writeFileSync(join(r.root, f), "ours\n")
+  r.git("commit", "-qam", "ours")
+  assert.equal(r.shell("git merge up"), "")
+  r.git("merge", "--abort")
+  const out = r.shell("git merge up; echo 'bad resolved' > a.ts; echo mine > vendor/x.ts")
+  assert.match(out, /check failed on a\.ts/)
+  assert.match(out, /vendor\/x\.ts is protected/)
 })
 
 test("a file with an open merge conflict is not checked; once resolved it is", () => {

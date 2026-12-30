@@ -24,7 +24,7 @@ to hold a session, and products built with it still shipped slowly, with unpolis
 | `verify` fails | Kept: a real fault |
 | A reviewer reply with no `Counts:` line | Kept: the review did not happen |
 | A PASS that shows nothing | Kept, and repaired. A command or file name alone passed; now it needs a result. It ran only after a Claude Code reviewer subagent; now it reads each `review.md` the session wrote, on every host |
-| A spec without a fresh read | One plain line to the user, no hold: it also caught drafts |
+| A spec without a fresh read | One plain line to the user, no hold: it also caught drafts. Not on Antigravity, where a line would hold the agent |
 | No `## Proof` table | Removed: a row that says NOT RUN satisfied it |
 | `lessons.md` not updated after a review | Removed: bookkeeping. The skill still asks for the line |
 | A repeated mistake with no guard | Removed: it caught worktrees the session never changed. Session start still names them |
@@ -38,6 +38,8 @@ A command that also stages files (`git add`, `mv`, `rm`, `apply`) keeps the old,
 
 ## Areas of concern
 - With the reflog turned off, a commit made in the same shell command is not attributed, so its files are not checked until `verify`.
-- `git cherry-pick -n x && sed ... && git add` is read as an edit of all staged files (a warning too many, never one too few).
-- The evidence rule reads form, not truth. On 154 real PASS rows of one repo it finds 10, the ones sampled being bare file names.
+- These still count as the session's edits, a warning too many: `git merge --squash up && git commit`, `git cherry-pick -n up && git commit`,
+  `git restore --source=up ...`, any git command joined with `git add`, and a conflict without markers (a binary file, one side deleted).
+- The evidence rule reads form, not truth. On 154 real PASS rows of one repo it finds 16: 15 name only files, commands or a commit, and one gives its
+  result in words before the name, which it does not see (held once, by mistake).
 - With the three lesson holds gone, only the skill's text asks for a line in `lessons.md`.

@@ -90,10 +90,10 @@ Each one sends the agent back once. Only the session's own reviews and the files
 | Reason | When | Hosts |
 |---|---|---|
 | No review | A reviewer replied with no `Counts:` line, so the review did not happen | Claude Code |
-| No proof | A PASS in the `## Proof` table of a `review.md` names no picture, and not what was run with its result | All |
+| No proof | A PASS in the `## Proof` table of a `review.md` names no picture, and not what was run with its result. Rows that were there before the session are left alone | All |
 
-A new `spec.md` that nobody but its author has read holds nothing: you get one line that says so. Specs marked
-`Status: lane M` are left out.
+A new `spec.md` that nobody but its author has read holds nothing: you get one line that says so, once nothing else holds the agent.
+Antigravity has no way to show you a line, so nothing is said there. Specs marked `Status: lane M` are left out.
 
 ### Faults from upstream
 
@@ -104,6 +104,12 @@ releases without your word; the final report lists the branches that wait for yo
 
 An upstream with no clone on this machine, or that you cannot write to, is left alone: the report names the fault. No hook checks any of
 this. On a host without subagents the report holds the brief for a new session.
+
+### What git brings in
+
+Files that a merge, cherry-pick, checkout or rebase writes are not treated as the session's edits. Three commands still are, because
+git records their result like any other edit: `git merge --squash` followed by `git commit`, `git cherry-pick -n` followed by `git commit`,
+and `git restore --source=<branch>`. Expect a warning too many there. The same goes for a conflict without markers (a binary file, or one side deleted the file).
 
 ## Skills
 
