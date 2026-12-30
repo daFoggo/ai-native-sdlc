@@ -65,7 +65,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <div class="box wait" style="left:512px;top:16px;width:160px;height:80px"><b>Approve the spec</b><span>you see how the fresh reader understood it</span><span class="only-narrow">Only lane L and risky lane M.</span></div>
 <div class="box" style="left:704px;top:144px;width:160px;height:80px"><b>Plan and build</b><span>new logic starts with a test that fails</span></div>
 <div class="box fresh" style="left:896px;top:272px;width:160px;height:80px"><b>Review the code</b><span>L or risky M: another agent also tries it</span></div>
-<div class="box" style="left:1088px;top:144px;width:160px;height:80px"><b>Fix, hand off</b><span>each code fix is reviewed again</span><span class="only-narrow">Up to 3 review rounds in all.</span></div>
+<div class="box" style="left:1088px;top:144px;width:160px;height:80px"><b>Fix, hand off</b><span>a serious fix is reviewed again</span><span class="only-narrow">Up to 3 review rounds in all.</span></div>
 <div class="box you" style="left:1088px;top:16px;width:160px;height:80px"><b>Look at the result</b><span>commit and push only when you ask</span></div>
 </div>
 <div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box you"></i>You</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M</span></div>
@@ -83,12 +83,12 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <table><thead><tr><th scope="col">Lane</th><th scope="col">When</th><th scope="col">Spec</th><th scope="col">Fresh reader</th><th scope="col">Your approval</th><th scope="col">Plan</th><th scope="col">Review</th><th scope="col">Trial run</th></tr></thead><tbody>
 <tr><th scope="row">S</th><td>Text, settings, styling, a rename: no new logic</td><td data-h="Spec">no</td><td data-h="Fresh reader">no</td><td data-h="Your approval">no</td><td data-h="Plan">no</td><td data-h="Review">no</td><td data-h="Trial run">no</td></tr>
 <tr><th scope="row">M</th><td>A feature or fix inside one area</td><td data-h="Spec">in chat, with a copy saved for the reviewer</td><td data-h="Fresh reader">no</td><td data-h="Your approval">no</td><td data-h="Plan">in chat</td><td data-h="Review">yes</td><td data-h="Trial run">no</td></tr>
-<tr><th scope="row">M, risky</th><td>Like M, with new logic in a file the repo lists under <code>riskyPaths</code> (sign-in, money, database changes)</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">in chat</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if it can run</td></tr>
-<tr><th scope="row">L</th><td>Several areas, or a large new part</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">saved</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if it can run</td></tr>
+<tr><th scope="row">M, risky</th><td>Like M, with new logic in a file the repo lists under <code>riskyPaths</code> (sign-in, money, database changes)</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">in chat</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if somebody can use it</td></tr>
+<tr><th scope="row">L</th><td>Several areas, or a large new part</td><td data-h="Spec">saved</td><td data-h="Fresh reader">yes</td><td data-h="Your approval">yes</td><td data-h="Plan">saved</td><td data-h="Review">yes</td><td data-h="Trial run">yes, if somebody can use it</td></tr>
 </tbody></table>
 <p style="margin-top:1.25rem"><b>A bug fix is not a lane.</b> It takes the lane that fits, and its build starts differently: the agent finds the real input that caused the bug, writes a test from it and sees that test fail. Then it locks the test files the repo lists and fixes the code, not the test.</p>
 
-<h2>The review loop</h2><p>A closer look at “Review the code” and “Fix, hand off”. A fix is new code, so it is reviewed too, but the recheck reads only the fix. Three rounds is the limit, not the goal.</p>
+<h2>The review loop</h2><p>A closer look at “Review the code” and “Fix, hand off”. The fix for a serious point is new code, so it is reviewed too, but the recheck reads only the fix. Small points alone are fixed without another round. Three rounds is the limit, not the goal.</p>
 <div class="draw" style="--h:368px">
 <svg viewBox="0 0 1280 368" aria-hidden="true">
 <path class="plain" d="M176,112H200Q208,112 208,120V172"/><path class="plain some" d="M176,232H200Q208,232 208,224V172"/><circle cx="208" cy="172" r="4"/><path d="M208,172H240"/>
@@ -109,7 +109,9 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M, if it can run</span></div>
 <table class="two"><thead><tr><th scope="col">Less common</th><th scope="col">What happens</th></tr></thead><tbody>
 <tr><th scope="row">Something failed when tried</th><td>It is fixed with the rest, then tried again beside round 2, also when the reviewer found nothing.</td></tr>
-<tr><th scope="row">A recheck finds only small points</th><td>They are fixed without another round, unless a fix has new logic. After the last round, such a point goes to you.</td></tr>
+<tr><th scope="row">A round finds only small points</th><td>They are fixed without another round.</td></tr>
+<tr><th scope="row">Nobody can use the change yet</th><td>Tests, tooling, CI, a refactor: no trial run. The proof table says so in one row.</td></tr>
+<tr><th scope="row">The repo names a design reference</th><td>While building, the agent puts full-page pictures of each screen beside the reference, and fixes each difference or writes down why it stays. The reviewer gets the pictures.</td></tr>
 <tr><th scope="row">The agent disagrees with a finding</th><td>It may reject it, with a reason the reviewer could have checked, and tells you at the end. If the reason is only in your conversation, you decide.</td></tr>
 <tr><th scope="row">The reviewer’s reply has no totals line</th><td>That review did not happen. It is sent once more, not counted as a round. If that fails too, the agent stops and tells you.</td></tr>
 <tr><th scope="row">You ask for something new meanwhile</th><td>It becomes its own change with its own rounds, after this one, unless you want it in here.</td></tr>
@@ -124,20 +126,15 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <tr><th scope="row">Before an edit or command</th><td>Asks you, when the repo lists it for approval</td><td data-h="Holds">until you answer; not asked when permission prompts are bypassed</td></tr>
 <tr><th scope="row">Before an edit</th><td>Shows the skills and rules for that file, if the agent has not seen them</td><td data-h="Holds">once; the retry passes</td></tr>
 <tr><th scope="row">Before a review</th><td>Picks the reviewer’s model: Opus, or Sonnet for a recheck of 1 to 60 changed code lines with no risky file. The repo can set both.</td><td data-h="Holds">no</td></tr>
-<tr><th scope="row">After an edit, command or subagent</th><td>Runs the repo’s quick checks on the changed files and looks for secrets</td><td data-h="Holds">no; it hands the errors to the agent</td></tr>
+<tr><th scope="row">After an edit, command or subagent</th><td>Runs the repo’s quick checks on the changed files and looks for secrets. Files that git brought in by a merge or a cherry-pick are left out.</td><td data-h="Holds">no; it hands the errors to the agent</td></tr>
 <tr><th scope="row">Agent tries to stop</th><td>Runs the repo’s <code>verify</code> command, if this session changed more than docs. If the repo sets <code>verifyFast</code>, only that quick one runs here, and the agent must run the full one itself before handing off.</td><td data-h="Holds">when it fails, up to 3 times per message from you; then it only warns</td></tr>
 </tbody></table>
-<p style="margin-top:2rem">When the agent tries to stop, the hook also looks for steps it forgot. These are reminders: each one holds the agent once, then lets it go.</p>
+<p style="margin-top:2rem">When the agent tries to stop, the hook also looks for two faults in this session’s own work. Each holds the agent once, then lets it go.</p>
 <table><thead><tr><th scope="col">What the hook finds</th><th scope="col">What it asks for</th><th scope="col">How often</th></tr></thead><tbody>
-<tr><th scope="row">A new spec nobody else has read</th><td>The fresh read. Not for an ordinary lane M.</td><td data-h="How often">once per spec</td></tr>
-<tr><th scope="row">A reviewed change with no proof table</th><td>The table. Not for an ordinary lane M.</td><td data-h="How often">once per spec</td></tr>
-<tr><th scope="row">A PASS in that table with nothing to show for it</th><td>The command, file or link that shows it. Not for an ordinary lane M.</td><td data-h="How often">once per spec</td></tr>
 <tr><th scope="row">A reviewer’s reply with no totals line</th><td>The same review once more</td><td data-h="How often">once per reply</td></tr>
-<tr><th scope="row">A round 1 with serious findings</th><td>A line per kind of mistake in <code>lessons.md</code>, if none was added since</td><td data-h="How often">once per review</td></tr>
-<tr><th scope="row">A kind of mistake made twice, with nothing that stops it</th><td>A test or rule that stops it. Only in a repo that had a round 1 in this session.</td><td data-h="How often">once per kind and session</td></tr>
-<tr><th scope="row">A review with no serious findings</th><td>A line in <code>lessons.md</code> for each time you corrected the agent. It shows the agent what you typed after your first message.</td><td data-h="How often">once per review, if you typed something new</td></tr>
+<tr><th scope="row">A PASS in a proof table with nothing to show for it</th><td>What was run and what came out, or a picture</td><td data-h="How often">once per table</td></tr>
 </tbody></table>
-<p style="margin-top:1.25rem">The last three also ask if the cause lies in a repo yours is built from: one listed under <code>upstreams</code>, or this plugin. If so, a subagent fixes it in that repo’s own clone, on a new branch, while the work here goes on. Pushing it is your decision; the report lists the branches that wait. With no clone, or no right to write there, you only get the report.</p>
+<p style="margin-top:1.25rem">A new spec that nobody else has read holds nothing: you see one line that says so. Mistakes go into <code>lessons.md</code>, and the next session start names the ones made twice that nothing stops yet. If the cause lies in a repo yours is built from, one listed under <code>upstreams</code> or this plugin, a subagent fixes it in that repo’s own clone, on a new branch. Pushing it is your decision; the report lists the branches that wait. With no clone, or no right to write there, you only get the report.</p>
 
 <h2>Which skills are used</h2><p>A <em>skill</em> is a set of instructions the agent loads. You type no command for the ones below. When a stage skill is not installed, the agent does that stage itself and says so.</p>
 <table><thead><tr><th scope="col">How it gets in</th><th scope="col">Skill</th><th scope="col">When</th></tr></thead><tbody>

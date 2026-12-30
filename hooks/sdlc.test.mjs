@@ -1836,56 +1836,21 @@ test("a skill the after-write advice had to cut still holds the next edit once, 
   assert.equal(said(home, "guard", e).trim(), "")
 })
 
-test("the learning loop: a review with findings holds Stop once, a repeat asks for a guard, a guard closes it", () => {
+test("lessons: session start names a mistake that came back until its guard exists", () => {
   const home = homeFor()
-  const root = repo({ verify: "true" })
-  const session = `loop-${basename(root)}`
-  const tf = join(home, `${session}.jsonl`)
-  writeFileSync(tf, "")
-  const sub = join(home, session, "subagents")
-  mkdirSync(sub, { recursive: true })
-  const pkg = join(home, `sdlc-review-${basename(root)}.md`)
-  writeFileSync(pkg, `Repo: ${root}\nSnapshot: abc\n`)
-  let n = 0
-  const review = (mode, counts, at = Date.now() - 60_000) => {
-    const id = `r${++n}`
-    writeFileSync(join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType: "sdlc:reviewer", finished: true, toolUseId: id }))
-    writeFileSync(join(sub, `agent-${id}.jsonl`), [
-      { type: "user", timestamp: new Date(at - 1000).toISOString(), message: { role: "user", content: `mode: ${mode}\nPackage: ${pkg}\nSpec: s.md` } },
-      { type: "assistant", timestamp: new Date(at).toISOString(), message: { id: `m${id}`, model: "claude-opus-5-6", content: [{ type: "text", text: `Verdict\nCounts: ${counts}` }] } },
-    ].map((l) => JSON.stringify(l)).join("\n"))
-  }
-  const other = repo({}) // the session sits elsewhere: the package names the reviewed repo
-  const stop = () => said(home, "verify", { cwd: other, session_id: session, transcript_path: tf, stop_hook_active: false })
+  const root = repo({})
   const ledger = join(root, "docs", "sdlc", "lessons.md")
-  const write = (...lines) => {
+  let n = 0
+  const starts = (guard) => {
     mkdirSync(dirname(ledger), { recursive: true })
-    writeFileSync(ledger, `# Lessons\n\n${lines.join("\n")}\n`)
+    writeFileSync(ledger, `# Lessons\n\n- 2026-12-01 \`swallowed-error\` catch hid it (a.ts) | guard: none\n- 2026-12-02 \`swallowed-error\` again (b.ts) | guard: ${guard}\n`)
+    return said(home, "start", { cwd: root, session_id: `n${n++}-${basename(root)}` })
   }
-
-  review("full", "must=0 should=0 minor=3")
-  review("scoped", "must=1 should=0 minor=0")
-  assert.equal(stop().trim(), "") // nothing to learn from minors or a recheck
-
-  review("full", "must=1 should=0 minor=0")
-  assert.match(stop(), /found something to fix.*lessons\.md/s)
-  assert.equal(stop().trim(), "") // held once, whatever the agent did
-
-  write("- 2026-12-01 `swallowed-error` catch hid it (a.ts) | guard: none")
-  review("full", "must=1 should=0 minor=0")
-  assert.equal(stop().trim(), "") // recorded after the review ended: no hold
-
-  write("- 2026-12-01 `swallowed-error` catch hid it (a.ts) | guard: none", "- 2026-12-02 `swallowed-error` again (b.ts) | guard: none")
-  assert.match(stop(), /more than once.*swallowed-error/s)
-  assert.equal(stop().trim(), "")
-  assert.match(said(home, "start", { cwd: root, session_id: `n-${session}` }), /swallowed-error \(2 times\)/)
-
-  write("- 2026-12-01 `swallowed-error` catch hid it (a.ts) | guard: none", "- 2026-12-02 `swallowed-error` again (b.ts) | guard: `lint/no-swallow.mjs`")
-  assert.match(said(home, "start", { cwd: root, session_id: `n2-${session}` }), /swallowed-error/) // the guard it names is not there
+  assert.match(starts("none"), /swallowed-error \(2 times\)/)
+  assert.match(starts("`lint/no-swallow.mjs`"), /swallowed-error/) // the guard it names is not there
   mkdirSync(join(root, "lint"))
   writeFileSync(join(root, "lint", "no-swallow.mjs"), "")
-  assert.doesNotMatch(said(home, "start", { cwd: root, session_id: `n3-${session}` }), /swallowed-error/)
-  assert.deepEqual(events(home).filter((e) => e.ev === "lesson").map((e) => e.kind), ["record", "guard"])
+  assert.doesNotMatch(starts("`lint/no-swallow.mjs`"), /swallowed-error/)
 })
 
 test("PRICES: Opus 5.6 and Sonnet 5.6 have their own rows", () => {
@@ -1910,30 +1875,6 @@ test("lessons: the latest date decides, wherever the line sits, and a guard may 
   assert.deepEqual(open(late("none"), late("g.mjs")), []) // same day: the lower line
 })
 
-test("the learning loop: a clean full review still asks for a missing guard; a repo without sdlc.json is left out", () => {
-  const home = homeFor()
-  const root = repo({})
-  const bare = mkdtempSync(join(BASE, "bare-"))
-  const run = (name, reviewed, counts) => {
-    const session = `${name}-${basename(root)}`
-    const sub = join(home, session, "subagents")
-    mkdirSync(sub, { recursive: true })
-    writeFileSync(join(home, `${session}.jsonl`), "")
-    const pkg = join(home, `sdlc-review-${session}.md`)
-    writeFileSync(pkg, `Repo: ${reviewed}\n`)
-    writeFileSync(join(sub, "agent-a.meta.json"), JSON.stringify({ agentType: "sdlc:reviewer", finished: true, toolUseId: "a" }))
-    writeFileSync(join(sub, "agent-a.jsonl"), [
-      { type: "user", message: { content: `mode: full\nPackage: ${pkg}` } },
-      { type: "assistant", timestamp: new Date().toISOString(), message: { id: "m", content: [{ type: "text", text: `Counts: ${counts}` }] } },
-    ].map((l) => JSON.stringify(l)).join("\n"))
-    return said(home, "verify", { cwd: root, session_id: session, transcript_path: join(home, `${session}.jsonl`), stop_hook_active: false })
-  }
-  assert.equal(run("bare", bare, "must=1 should=0 minor=0"), "")
-  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
-  writeFileSync(join(root, "docs", "sdlc", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
-  assert.match(run("clean", root, "must=0 should=0 minor=2"), /more than once.*x-y/s)
-})
-
 test("a shell ban stays when the cd cannot work, or when the command still points at the session's repo", () => {
   const kit = repo({ denyBash: [{ pattern: "npm t|rm -rf", reason: "no" }] })
   const other = repo({})
@@ -1944,82 +1885,6 @@ test("a shell ban stays when the cd cannot work, or when the command still point
   assert.equal(kind(`cd "${other}" && npm t`), null)
   assert.equal(kind(`cd "${other}" && npm t ${basename(kit)}-copy`), null) // another folder that starts the same
   if (process.platform === "win32") assert.equal(kind(`cd "${other}" && rm -rf ../${basename(kit).toUpperCase()}/src`), "denyBash")
-})
-
-test("spec and proof: Stop holds once for a spec nobody read, and once for a reviewed change with no proof", () => {
-  const home = homeFor()
-  const root = repo({ artifacts: "docs/sdlc" })
-  const session = `spec-${basename(root)}`
-  const tf = join(home, `${session}.jsonl`)
-  writeFileSync(tf, "")
-  const sub = join(home, session, "subagents")
-  mkdirSync(sub, { recursive: true })
-  const agent = (id, agentType, finished, lines = []) => {
-    writeFileSync(join(sub, `agent-${id}.meta.json`), JSON.stringify({ agentType, toolUseId: id, ...(finished ? { finished } : {}) }))
-    writeFileSync(join(sub, `agent-${id}.jsonl`), lines.map((l) => JSON.stringify(l)).join("\n"))
-  }
-  const review = (id, spec) => {
-    const pkg = join(home, `sdlc-review-${id}-${basename(root)}.md`)
-    writeFileSync(pkg, `Repo: ${root}\n`)
-    const timestamp = new Date().toISOString()
-    agent(id, "sdlc:reviewer", true, [
-      { type: "user", timestamp, message: { role: "user", content: `mode: full\nPackage: ${pkg}\nSpec: \`${spec}\`` } },
-      { type: "assistant", timestamp, message: { id: `m${id}`, model: "claude-opus-5-6", content: [{ type: "text", text: "Counts: must=0 should=0 minor=0" }] } },
-    ])
-  }
-  const stop = () => said(home, "verify", { cwd: root, session_id: session, transcript_path: tf, stop_hook_active: false }).trim()
-  const spec = (slug, text) => {
-    mkdirSync(join(root, "docs", "sdlc", slug), { recursive: true })
-    writeFileSync(join(root, "docs", "sdlc", slug, "spec.md"), text)
-  }
-  const wrote = (slug, text) => {
-    spec(slug, text)
-    said(home, "check", { ...edit(root, `docs/sdlc/${slug}/spec.md`), session_id: session })
-  }
-
-  spec("other", "# Spec\n") // on disk, not written by this session
-  // Long before it: a shell command is taken to have written what is up to a second older than itself.
-  const past = new Date(Date.now() - 60_000)
-  utimesSync(join(root, "docs", "sdlc", "other", "spec.md"), past, past)
-  assert.equal(stop(), "")
-  wrote("lane-m", "# Spec\nStatus: lane M\n")
-  assert.equal(stop(), "")
-
-  wrote("one", "# Spec\n") // no Status line: still a spec somebody approves
-  agent("read", "sdlc:spec-reader", false)
-  assert.equal(stop(), "") // the reader is still at work
-  agent("read", "sdlc:spec-reader", true)
-  assert.match(stop(), /Fresh read/)
-  assert.equal(stop(), "") // held once
-  wrote("two", "# Spec\nStatus: approved\n\n## Fresh read\nUnderstood as: x\nPoints: 2, used: 2\n")
-  assert.equal(stop(), "")
-
-  // A shell command writes one too.
-  const e = { cwd: root, session_id: session, tool_name: "Bash", tool_use_id: "sh1", tool_input: { command: "write the spec" } }
-  said(home, "guard", e)
-  spec("shell", "# Spec\n")
-  said(home, "bash", e)
-  assert.match(stop(), /shell/)
-
-  // One that was committed before this session touched it was approved long ago.
-  spec("old", "# Spec\n")
-  execFileSync("git", ["add", "docs/sdlc/old"], { cwd: root })
-  execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "x"], { cwd: root })
-  wrote("old", "# Spec\nmore\n")
-  assert.equal(stop(), "")
-
-  review("r1", "docs/sdlc/two/spec.md")
-  agent("v1", "sdlc:verifier", false)
-  assert.equal(stop(), "") // its proof is on the way
-  agent("v1", "sdlc:verifier", true)
-  assert.match(stop(), /## Proof/)
-  assert.equal(stop(), "")
-  spec("three", "# Spec\n\n## Fresh read\nThe reader did not run: not run.\n")
-  writeFileSync(join(root, "docs", "sdlc", "three", "review.md"), "# Review\n\n## Proof\n| 1 | PASS | `npm test`: 3 pass |\n")
-  review("r2", join(root, "docs", "sdlc", "three", "spec.md"))
-  review("r3", "docs/sdlc/lane-m/spec.md")
-  assert.equal(stop(), "")
-  assert.deepEqual(events(home).filter((x) => x.ev === "lesson").map((x) => x.kind), ["spec", "spec", "proof"])
 })
 
 /** A session with fake subagents: `agent` writes one (a reply makes it finished), `stop` runs the Stop hook. */
@@ -2046,10 +1911,36 @@ function session(config, parent = BASE) {
     said(home, "check", { ...edit(root, rel), session_id: id })
   }
   const stop = () => said(home, "verify", { cwd: root, session_id: id, transcript_path: tf, stop_hook_active: false }).trim()
-  const say = (line) => appendFileSync(tf, `${JSON.stringify(line)}\n`)
-  return { root, agent, file, stop, say }
+  return { root, home, id, agent, file, stop }
 }
 const CLEAN = "Verdict: ship\nCounts: must=0 should=0 minor=0"
+
+test("a spec nobody else read gets one line for the user, once, and holds nothing", () => {
+  const s = session({})
+  s.file("docs/sdlc/one/spec.md", "# Spec\n")
+  s.agent("sdlc:spec-reader", "docs/sdlc/one/spec.md", null)
+  assert.equal(s.stop(), "") // the reader is still at work
+  const t = session({})
+  t.file("docs/sdlc/one/spec.md", "# Spec\n")
+  const out = JSON.parse(t.stop()) // valid JSON is a message to the user; a hold is plain text on stderr
+  assert.match(out.systemMessage, /^sdlc: [^\n]*spec\.md has no fresh read yet[^\n]*$/)
+  assert.equal(t.stop(), "")
+
+  // A shell command writes one too; one that was committed before this session touched it was approved long ago.
+  const u = session({})
+  const e = { cwd: u.root, session_id: u.id, tool_name: "Bash", tool_use_id: "sh1", tool_input: { command: "write the spec" } }
+  mkdirSync(join(u.root, "docs/sdlc/shell"), { recursive: true })
+  said(u.home, "guard", e)
+  writeFileSync(join(u.root, "docs/sdlc/shell/spec.md"), "# Spec\n")
+  said(u.home, "bash", e)
+  assert.match(u.stop(), /shell/)
+  const o = session({})
+  mkdirSync(join(o.root, "docs/sdlc/old"), { recursive: true })
+  writeFileSync(join(o.root, "docs/sdlc/old/spec.md"), "# Spec\n")
+  gitc(o.root, "add", "-A"); gitc(o.root, "commit", "-qm", "x")
+  o.file("docs/sdlc/old/spec.md", "# Spec\nmore\n")
+  assert.equal(o.stop(), "")
+})
 
 test("spec hold: only the Status line and a real result in the section count, not the words anywhere", () => {
   const template = readFileSync(new URL("../skills/sdlc/templates/spec.md", import.meta.url), "utf8")
@@ -2069,29 +1960,18 @@ test("spec hold: only the Status line and a real result in the section count, no
   }
 })
 
-test("spec and proof holds: a folder with a space or parentheses, and an artifacts folder written as ./docs/sdlc", () => {
+test("spec and proof: a folder with a space or parentheses, an artifacts folder written as ./docs/sdlc, and a spec.md beside it", () => {
   const parent = join(BASE, "my repos (v1)")
   mkdirSync(parent, { recursive: true })
-  for (const quote of ["", "`", '"']) {
-    const s = session({ artifacts: "./docs/sdlc" }, parent)
-    s.file("docs/sdlc/a change (2)/spec.md", "# S\n")
-    assert.match(s.stop(), /nobody but its author/)
-    const pkg = join(parent, `sdlc-review-${basename(s.root)}.md`)
-    writeFileSync(pkg, `Repo: ${s.root}\n`)
-    s.agent("sdlc:reviewer", `mode: full\nPackage: ${quote}${pkg}${quote}\nSpec: ${quote}${join(s.root, "docs/sdlc/a change (2)/spec.md")}${quote}`, CLEAN)
-    assert.match(s.stop(), /no `## Proof`/, `quote ${quote}`)
-  }
-})
-
-test("spec and proof holds: a spec.md beside the artifacts folder is no change spec, and a path in tags is found", () => {
-  const s = session({})
+  const s = session({ artifacts: "./docs/sdlc" }, parent)
   s.file("docs/spec.md", "# Product\n")
   s.file("spec.md", "# Product\n")
+  s.file("docs/review.md", "## Proof\n| 1 | PASS | works |\n")
   assert.equal(s.stop(), "")
-  s.file("docs/sdlc/x/spec.md", "# S\n")
-  assert.match(s.stop(), /what the reader understood.*Points: N, used: M.*reason for each point not used/s)
-  s.agent("sdlc:reviewer", "mode: full\n<spec>docs/sdlc/x/spec.md</spec>", CLEAN)
-  assert.match(s.stop(), /no `## Proof`/)
+  s.file("docs/sdlc/a change (2)/spec.md", "# S\n")
+  assert.match(s.stop(), /nobody but its author/)
+  s.file("docs/sdlc/a change (2)/review.md", "## Proof\n| 1 | PASS | works |\n")
+  assert.match(s.stop(), /says PASS without/)
 })
 
 test("a reviewer reply with no Counts: line is no review: Stop holds once per run, not while or after a resend", () => {
@@ -2108,71 +1988,20 @@ test("a reviewer reply with no Counts: line is no review: Stop holds once per ru
   assert.equal(s.stop(), "")
 })
 
-test("a PASS in the proof table that shows nothing is held once, with its rows; a missing or honest table is not", () => {
+test("a PASS in a proof table this session wrote names what ran and its result, or a picture; else it is held once", () => {
   const rows = (table) => {
     const s = session({})
-    s.file("docs/sdlc/x/spec.md", "# S\n\n## Fresh read\nPoints: 1, used: 1\n")
     s.file("docs/sdlc/x/review.md", `# R\n\n## Proof\n\n| Requirement | Result | Evidence |\n| --- | --- | --- |\n${table}\n\n## Next\n| 9 | PASS | |\n`)
-    s.agent("sdlc:reviewer", "mode: full\nSpec: docs/sdlc/x/spec.md", CLEAN)
     return s
   }
   const s = rows("| 1 | PASS | `npm test`: 12 pass |\n| 2 | PASS | works |\n| 3, 4 | **PASS** | |\n| 5 | NOT RUN | no phone |\n| `{files}` runs once | PASS | works |\n| README.md lists it | PASS | |\n| 6 | `{files}` runs once | PASS | works |\n| 7 | `npm test`: 3 pass | PASS |")
-  assert.match(s.stop(), /PASS.*without.*: 2; 3, 4; `\{files\}` runs once; README\.md lists it; 6; 7\./s)
+  assert.match(s.stop(), /PASS without.*: 2; 3, 4; `\{files\}` runs once; README\.md lists it; 6; 7\./s)
   assert.equal(s.stop(), "")
   assert.match(rows("| 1 | PASS | works |\r").stop(), /: 1\./) // Windows line ends
-  for (const fine of ["| 1 | PASS | http://localhost:3000/users |", "| 1 | PASS | shots/HOME.PNG |", "| 1 | a | PASS | `npm test`: 3 pass |", "| 1 | PASS | [picture](a.png) |", "| 1 | PASS | shots/home.png |", "| 1 | FAIL | broken |\n| 2 | NOT RUN | no phone |"]) assert.equal(rows(fine).stop(), "", fine)
-})
-
-test("a closed review shows the user's own words once, and nothing that others wrote", () => {
-  const s = session({})
-  const user = (content, more = {}) => s.say({ type: "user", timestamp: new Date().toISOString(), message: { role: "user", content }, ...more })
-  user("build the page")
-  s.agent("sdlc:reviewer", "mode: full", CLEAN)
-  assert.equal(s.stop(), "") // only the request
-  user([{ type: "text", text: "the button is wrong again <system-reminder>secret hint</system-reminder>" }])
-  user("a".repeat(400))
-  s.say({ type: "attachment", attachment: { type: "queued_command", commandMode: "prompt", prompt: [{ type: "text", text: "typed while it works" }] } })
-  s.say({ type: "attachment", attachment: { type: "queued_command", commandMode: "task-notification", prompt: "agent text" } })
-  user([{ type: "tool_result", tool_use_id: "t", content: "tool text" }])
-  user("meta text", { isMeta: true })
-  user("summary text", { isCompactSummary: true })
-  user("side text", { isSidechain: true })
-  user("<task-notification>note text</task-notification>")
-  user("──── From: worker (worker_done) ────\nmail text")
-  user("[SYSTEM NOTIFICATION - NOT USER INPUT] system text")
-  assert.equal(s.stop(), "") // no review closed since
-  s.agent("sdlc:reviewer", "mode: scoped", CLEAN)
-  const held = s.stop()
-  assert.match(held, /the button is wrong again/)
-  assert.match(held, /typed while it works/)
-  assert.match(held, /lessons\.md/)
-  assert.ok(held.includes("a".repeat(300)) && !held.includes("a".repeat(301)))
-  assert.doesNotMatch(held, /build the page|secret hint|tool text|meta text|summary text|side text|note text|system text|agent text|mail text/)
-  s.agent("sdlc:reviewer", "mode: scoped", CLEAN)
-  assert.equal(s.stop(), "") // nothing new was said
-  user("one more thing")
-  s.agent("sdlc:reviewer", "mode: scoped", "Verdict: fix\nCounts: must=1 should=0 minor=0")
-  assert.equal(s.stop(), "") // still open
-})
-
-test("a session that starts with a slash command: its argument is the request, and later words are shown", () => {
-  const s = session({})
-  const user = (content) => s.say({ type: "user", message: { role: "user", content } })
-  const command = (name, args) => user(`<command-message>${name}</command-message>\n<command-name>/${name}</command-name>\n<command-args>${args}</command-args>`)
-  command("clear", "")
-  command("sdlc:sdlc", "build the page")
-  user("the button is wrong again")
-  command("goal", "the menu is still wrong")
-  user("<Button> has the wrong color")
-  user([{ type: "text", text: "<ide_opened_file>The user opened a.ts</ide_opened_file>" }, { type: "text", text: "said in the editor" }])
-  user('<teammate-message teammate_id="x">mail one</teammate-message>')
-  user("<agent-message>mail two</agent-message>")
-  user("<my-button>Save</my-button> is misaligned")
-  user("You are working inside Orca, a multi-agent IDE. You are a dispatched worker.")
-  s.agent("sdlc:reviewer", "mode: full", CLEAN)
-  const held = s.stop()
-  for (const shown of ["the button is wrong again", "the menu is still wrong", "<Button> has the wrong color", "said in the editor", "<my-button>Save</my-button> is misaligned"]) assert.ok(held.includes(shown), shown)
-  assert.doesNotMatch(held, /build the page|opened a\.ts|dispatched worker|command-|mail (one|two)/)
+  // what ran, with no result: the claim that was never tried
+  for (const bare of ["`npm test`", "ran `npm test`.", "drawer.spec.ts", "example page, `access.spec.ts`", "http://localhost:3000/users", "[the run](https://ci/runs/1)"]) assert.match(rows(`| 1 | PASS | ${bare} |`).stop(), /: 1\./, bare)
+  for (const fine of ["| 1 | PASS | http://localhost:3000/users lists both |", "| 1 | PASS | shots/HOME.PNG |", "| 1 | a | PASS | `npm test`: 3 pass |", "| 1 | PASS | 3 pass (`npm test`) |", "| 1 | PASS | `curl /x` → `200 OK` |",
+    "| 1 | PASS | drawer.spec.ts qua |", "| 1 | PASS | [picture](a.png) |", "| 1 | PASS | shots/home.png |", "| 1 | FAIL | broken |\n| 2 | NOT RUN | no phone |"]) assert.equal(rows(fine).stop(), "", fine)
 })
 
 test("a message about a protected file or a test does not send the agent to undo somebody else's change", () => {
@@ -2207,44 +2036,6 @@ test("a check with {files} runs once for all files of one command, and names the
   assert.equal(readFileSync(join(root, "runs.log"), "utf8"), "a.ts,b c.ts\na.ts\n")
 })
 
-test("upstreams: each lesson message names the repos this one is built from, the plugin always, a local entry last", () => {
-  const s = session({ upstreams: [{ repo: "me/kit" }, { repo: "me/base", path: "../../b" }] })
-  writeFileSync(join(s.root, ".claude", "sdlc.local.json"), JSON.stringify({ upstreams: [{ repo: "me/kit", path: "D:/src/kit" }] }))
-  const named = /me\/kit \(clone: D:\/src\/kit\), me\/base \(clone: \.\.\/\.\.\/b\), daFoggo\/ai-native-sdlc \(clone: \.\.\/ai-native-sdlc\)\..*A fault from upstream/s
-  s.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
-  const record = s.stop()
-  assert.match(record, /found something to fix/)
-  assert.match(record, named)
-  s.file("docs/sdlc/lessons.md", "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
-  const guardAsk = s.stop()
-  assert.match(guardAsk, /more than once/)
-  assert.match(guardAsk, named)
-  for (const content of ["build it", "wrong again"]) s.say({ type: "user", message: { role: "user", content } })
-  s.agent("sdlc:reviewer", "mode: scoped", CLEAN)
-  const words = s.stop()
-  assert.match(words, /wrong again/)
-  assert.match(words, named)
-
-  const plain = session({}) // no key: the plugin alone
-  plain.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
-  assert.match(plain.stop(), /built from: daFoggo\/ai-native-sdlc \(clone/)
-  const self = session({}) // the plugin's own repo has no upstream
-  self.file("hooks/sdlc.mjs", "")
-  self.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
-  const own = self.stop()
-  assert.match(own, /found something to fix/)
-  assert.doesNotMatch(own, /built from/)
-})
-
-test("upstreams: one repo written in two ways is one upstream, and the later path holds", () => {
-  for (const [first, later] of [["me/kit", "https://github.com/me/kit"], ["https://github.com/Me/kit/", "git@github.com:me/kit.git"], ["ssh://git@host/me/kit.git", " me/kit "]]) {
-    const s = session({ upstreams: [{ repo: first, path: "../old" }, { repo: later, path: "../new" }, { repo: "https://github.com/dafoggo/ai-native-sdlc", path: "../sdlc" }] })
-    s.agent("sdlc:reviewer", "mode: full", "Counts: must=1 should=0 minor=0")
-    const text = s.stop()
-    assert.deepEqual([...text.matchAll(/\(clone: (.*?)\)/g)].map((m) => m[1]), ["../new", "../sdlc"], `${first} ${later}`)
-  }
-})
-
 test("upstreams: a guard may name a branch or commit there; any other name with an @ is no guard", () => {
   const root = repo({})
   mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
@@ -2254,6 +2045,7 @@ test("upstreams: a guard may name a branch or commit there; any other name with 
     return repeatedLessons(root, c).length === 1
   }
   for (const g of ["kit@fix/x-y", "`kit@1a2b3c4`, not merged yet", "ai-native-sdlc@fix/x", "me/kit@fix/x-y", "Me/Kit@fix/x-y", "daFoggo/ai-native-sdlc@fix/x"]) assert.equal(open(g), false, g)
+  for (const repo of ["me/kit", "https://github.com/Me/kit/", "git@github.com:me/kit.git", " me/kit "]) assert.deepEqual(configProblems(root, { upstreams: [{ repo }] }).concat(repeatedLessons(root, { upstreams: [{ repo }] })), [], repo)
   for (const g of ["kit@", "kit", "other@fix/x", "my-kit@fix/x", "you/kit@fix/x", "me/kit@", "none"]) assert.equal(open(g), true, g)
 })
 
@@ -2267,4 +2059,75 @@ test("upstreams: a malformed entry is reported and ignored", () => {
     assert.match(configProblems(root, { upstreams }, home).join(), /^upstreams: must be a list/, JSON.stringify(upstreams))
     assert.deepEqual(repeatedLessons(root, { upstreams }), [])
   }
+})
+
+// ---- Stop judges this session's own work; what git itself brings in is no edit ---------------------------------
+
+test("Stop says nothing about the lessons of a worktree this session only reviewed", () => {
+  const s = session({})
+  const old = repo({})
+  mkdirSync(join(old, "docs", "sdlc"), { recursive: true })
+  writeFileSync(join(old, "docs", "sdlc", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
+  const pkg = join(BASE, `sdlc-review-${basename(old)}.md`)
+  writeFileSync(pkg, `Repo: ${old}\n`)
+  s.agent("sdlc:reviewer", `mode: full\nPackage: ${pkg}`, "Counts: must=1 should=0 minor=0")
+  assert.equal(s.stop(), "")
+})
+
+/** A repo with a branch `up` that changes a protected file, a mapped file and a.ts, and a shell run through both hooks. */
+function gitRepo() {
+  const root = repo({ protect: [{ glob: "vendor/**", reason: "vendored" }], skills: [{ glob: "**/*.ts", skill: "bar" }], check: [{ glob: "**/*.ts", run: "! grep -q bad {file}" }] })
+  const git = (...a) => gitc(root, ...a).toString().trim()
+  mkdirSync(join(root, "vendor"))
+  for (const f of ["vendor/x.ts", "a.ts", "b.ts"]) writeFileSync(join(root, f), "one\n")
+  git("add", "-A"); git("commit", "-qm", "init")
+  const main = git("rev-parse", "--abbrev-ref", "HEAD")
+  git("checkout", "-qb", "up")
+  for (const f of ["vendor/x.ts", "a.ts"]) writeFileSync(join(root, f), "bad up\n")
+  git("commit", "-qam", "theirs") // written just now: its age does not tell it from the session's own
+  git("checkout", "-q", main)
+  let n = 0
+  const shell = (cmd) => {
+    const call = { session_id: `own-${basename(root)}`, tool_use_id: `g${n++}`, tool_name: "Bash", tool_input: { command: cmd }, cwd: root }
+    const run = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(call), encoding: "utf8" }).stdout
+    run("guard")
+    spawnSync(bash, ["-c", cmd], { cwd: root, env: { ...process.env, GIT_AUTHOR_NAME: "e", GIT_AUTHOR_EMAIL: "e@x", GIT_COMMITTER_NAME: "e", GIT_COMMITTER_EMAIL: "e@x" } })
+    return run("bash")
+  }
+  return { root, git, main, shell }
+}
+
+test("files that git itself brings in are no edits: no warning, no skill text, no check", () => {
+  for (const cmd of ["git cherry-pick up", "git cherry-pick -n up", "git merge --no-ff --no-edit up", "git merge --no-ff --no-commit up", "git checkout up -- .", "git checkout -q up"]) {
+    const r = gitRepo()
+    assert.equal(r.shell(cmd), "", cmd)
+    assert.equal(readFileSync(join(r.root, "a.ts"), "utf8").trim(), "bad up", cmd) // it did bring the file in
+  }
+  const r = gitRepo()
+  writeFileSync(join(r.root, "b.ts"), "mine\n")
+  r.git("commit", "-qam", "own")
+  assert.equal(r.shell("git rebase up"), "")
+})
+
+test("the session's own change beside a git command is still an edit", () => {
+  assert.match(gitRepo().shell("git cherry-pick up && echo mine > vendor/x.ts"), /vendor\/x\.ts is protected/)
+  assert.match(gitRepo().shell("git cherry-pick up && echo mine > vendor/x.ts && git commit -qam own"), /vendor\/x\.ts is protected/)
+  assert.match(gitRepo().shell("git cherry-pick -n up && echo bad mine > b.ts"), /check failed on b\.ts/)
+  assert.match(gitRepo().shell("echo mine > vendor/x.ts && git add -A && git checkout -qb work"), /vendor\/x\.ts is protected/)
+  assert.match(gitRepo().shell("echo mine > vendor/x.ts && git add -A && echo 'now git merge'"), /vendor\/x\.ts is protected/)
+})
+
+test("a file with an open merge conflict is not checked; once resolved it is", () => {
+  const r = gitRepo()
+  writeFileSync(join(r.root, "a.ts"), "ours\n")
+  r.git("commit", "-qam", "ours")
+  assert.equal(r.shell("git merge up"), "")
+  assert.match(readFileSync(join(r.root, "a.ts"), "utf8"), /^<{7} /m)
+  const edited = () => check({ ...edit(r.root, "a.ts"), session_id: `conf-${basename(r.root)}` }) ?? ""
+  assert.doesNotMatch(edited(), /check failed/) // one of several conflicts edited
+  const past = new Date(Date.now() - 60_000)
+  utimesSync(join(r.root, "vendor/x.ts"), past, past) // a command is taken to have written what is a second older than itself
+  assert.doesNotMatch(r.shell("touch a.ts"), /check failed/)
+  writeFileSync(join(r.root, "a.ts"), "bad, still marked unmerged\n")
+  assert.match(edited(), /check failed on a\.ts/)
 })
