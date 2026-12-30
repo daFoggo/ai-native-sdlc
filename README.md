@@ -12,8 +12,10 @@ follow, from request to handoff, and checks what they do along the way:
 - **Someone else reviews.** Changes with new logic go to a reviewer with a fresh context, for at most three rounds.
 - **Your rules are enforced, not only suggested.** Hooks refuse forbidden edits and commands, check each edited file, and
   run your test command before the agent finishes.
-- **The handoff shows proof.** Large or risky changes come back with PASS, FAIL or NOT RUN for each requirement, and
-  what was run to find out.
+- **The handoff shows proof.** Large or risky changes that somebody can use come back with PASS, FAIL or NOT RUN for each
+  requirement, and what was run to find out.
+- **Screens are compared with your design.** When the repo names a design reference, the agent puts pictures of each screen beside it
+  while building, and the reviewer sees them.
 - **Mistakes are remembered.** They are recorded in the repo, and one that comes back gets a type, a lint rule or a test
   to stop it. When the cause is in your starter kit or in this plugin, and you have a clone you can write to, a subagent
   fixes it there on a new branch and leaves the push to you.
@@ -57,7 +59,7 @@ flowchart LR
     L -->|S: no new logic| E[Edit] --> C[Hooks check it] --> D([Done])
     L -->|M: one area| P[Short spec and<br/>plan in chat] --> B[Build,<br/>tests first]
     L -->|L, or M on<br/>a risky path| S[Write spec.md] --> F[Fresh agent<br/>reads it] --> A{{You approve}} --> B
-    B --> V[Review, and a trial run<br/>for large or risky changes] --> X[Fix and re-review,<br/>3 rounds at most] --> H([Handoff])
+    B --> V[Review, and a trial run<br/>for large or risky changes] --> X[Fix, and re-review what was serious,<br/>3 rounds at most] --> H([Handoff])
 ```
 
 | Lane | For | What you get |

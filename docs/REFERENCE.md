@@ -66,14 +66,14 @@ Hooks print nothing when all is well. Each refusal gives its reason.
 
 | When | What runs |
 |---|---|
-| **Session start** | Points the agent to the process, the artifacts folder and the debt file. Reports problems in `sdlc.json` and mistakes made more than once that nothing stops yet. Without `sdlc.json`, names the skills for the stack and offers `sdlc-init` once. |
+| **Session start** | Points the agent to the process, the artifacts folder and the debt file. Reports problems in `sdlc.json` and mistakes in `lessons.md` that were made more than once and that nothing stops yet. Without `sdlc.json`, names the skills for the stack and offers `sdlc-init` once. |
 | **Your message** | Adds the text of the skills it matches, at most three. Shipped routes: a bug brings the `debug` role's skill, a diagram brings `diagram-design`. |
 | **Before an edit** | Refuses `protect` paths, secrets, and tests in fix mode. Asks for `approve` paths. Holds the first edit of a file once if a skill or rule card for it has not been read, and hands over the text. |
 | **Before a shell command** | Refuses `denyBash` matches and asks for `approve` matches. Claude Code's PowerShell tool is not covered. |
 | **Before a subagent** (Claude Code) | Sets its model from `models`, or, for the reviewer, from the round. Refuses the `superpowers:subagent-driven-development` skill unless a `plan.md` was written in the last 24 hours or `providers.build` names it. |
 | **After an edit** | Runs the matching `check` commands and the secret scan, and hands back what failed. |
-| **After a shell command, subagent or MCP tool** | Finds the files it changed and runs the same checks, up to 20 files. Reports protected paths and, in fix mode, tests that it changed. |
-| **When the agent stops** | Runs `verify`, then the holds below. |
+| **After a shell command, subagent or MCP tool** | Finds the files it changed and runs the same checks, up to 20 files. Reports protected paths and, in fix mode, tests that it changed. What a merge, cherry-pick, checkout or rebase brings in is no edit, and a file with conflict markers is not checked. |
+| **When the agent stops** | Runs `verify`, then looks for the two things below. |
 
 ### Verify at Stop
 
@@ -83,32 +83,33 @@ Hooks print nothing when all is well. Each refusal gives its reason.
 - A second stop on the same failing tree is let through.
 - A command that times out or cannot start gives a warning and does not hold the agent.
 
-### Other holds at Stop
+### Other reasons to hold at Stop
 
-Each one sends the agent back once.
+Each one sends the agent back once. Only the session's own reviews and the files it wrote count.
 
-| Hold | When | Hosts |
+| Reason | When | Hosts |
 |---|---|---|
-| Fresh read | A new `spec.md` has no `## Fresh read` section with a result, so nobody but its author has read it | All |
-| Proof | A reviewed change has no `## Proof` table in its `review.md` | Claude Code |
-| Evidence | A PASS in that table names no command, file or link | Claude Code |
-| Silent review | A reviewer replied with no `Counts:` line, so the review did not happen | Claude Code |
-| Lesson | A full review found something to fix, and `lessons.md` has not been updated since | Claude Code |
-| Guard | A mistake is in `lessons.md` twice, and its newest line names no guard that exists. A branch or commit [upstream](#faults-from-upstream) counts as one; it is not looked up | Claude Code |
-| Your corrections | A review closed with nothing left to fix: the agent sees what you typed and records each correction | Claude Code |
+| No review | A reviewer replied with no `Counts:` line, so the review did not happen | Claude Code |
+| No proof | A PASS in the `## Proof` table of a `review.md` names no picture, and not what was run with its result. Rows that were there before the session are left alone | All |
 
-Specs marked `Status: lane M` skip the first three.
+A new `spec.md` that nobody but its author has read holds nothing: you get one line that says so, once nothing else holds the agent.
+Antigravity has no way to show you a line, so nothing is said there. Specs marked `Status: lane M` are left out.
 
 ### Faults from upstream
 
-The last three holds also name the repos under [`upstreams`](#process) and, outside its own repo, this plugin, and ask whether the cause lies
-there. If it does, the agent sends a subagent to the upstream's own clone. It works in a separate worktree and branch, by
-that repo's rules, and commits there. It never pushes, merges or releases without your word; the final report lists the
-branches that wait for you, and the line in `lessons.md` names the branch: `guard: tanstart-kit@fix/slow-page`.
+When the cause of a mistake lies in a repo under [`upstreams`](#process), or in this plugin, the skill has the agent send a subagent to the
+upstream's own clone. It works in a separate worktree and branch, by that repo's rules, and commits there. It never pushes, merges or
+releases without your word; the final report lists the branches that wait for you, and the line in `lessons.md` names the branch:
+`guard: tanstart-kit@fix/slow-page`. Such a guard counts as one; it is not looked up.
 
-An upstream with no clone on this machine, or that you cannot write to, is left alone: the report names the fault. No hook
-checks this, nor that the subagent was sent; the skill asks for it. On hosts without these holds the skill alone does. On
-a host without subagents the report holds the brief for a new session.
+An upstream with no clone on this machine, or that you cannot write to, is left alone: the report names the fault. No hook checks any of
+this. On a host without subagents the report holds the brief for a new session.
+
+### What git brings in
+
+Files that a merge, cherry-pick, checkout or rebase writes are not treated as the session's edits. Three commands still are, because
+git records their result like any other edit: `git merge --squash` followed by `git commit`, `git cherry-pick -n` followed by `git commit`,
+and `git restore --source=<branch>`. Expect a warning too many there. The same goes for a conflict without markers (a binary file, or one side deleted the file).
 
 ## Skills
 
@@ -157,7 +158,7 @@ characters:
 | Checks after subagents and MCP tools | Yes | MCP tools only | No | No |
 | Reviewer, spec reader, verifier | Shipped agents | A fresh subagent with the same instructions | Same as Codex | Same as Codex |
 | Model set by review round | Yes | No | No | No |
-| Lesson, proof and review holds | Yes | No | No | No |
+| Hold for a review that did not run | Yes | No | No | No |
 
 ### Install on other hosts
 

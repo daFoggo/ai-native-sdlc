@@ -253,18 +253,16 @@ const SCOPED_LINES = 60 // changed code lines up to which a scoped follow-up rou
 
 /** The round a reviewer prompt asks for: the first `mode:` in it (a quoted "mode: scoped" later is not the round). */
 const reviewMode = (prompt) => prompt.match(/\bmode:\s*(full|scoped)\b/i)?.[1].toLowerCase() ?? "full"
-/** The files a prompt names: for each match of `name`, the longest text before it on its line that makes a path that
- *  exists, so a folder with a space or parentheses is found, quoted or not. None exists: the match itself. */
-const namedFiles = (prompt, name, roots = ["."]) => [...new Set(prompt.split("\n").flatMap((line) => [...line.matchAll(name)].map((m) => {
+/** The review packages a prompt names: for each, the longest text before it on its line that makes a path that exists, so
+ *  a folder with a space or parentheses is found, quoted or not. None exists: the match itself. */
+const reviewPackages = (prompt) => [...new Set(prompt.split("\n").flatMap((line) => [...line.matchAll(/[^\s"'`<>]*sdlc-review-[^\s"'`<>]*\.md/g)].map((m) => {
   const end = m.index + m[0].length
-  for (const start of [0, ...[...line.slice(0, end).matchAll(/[\s"'`<>(=:]+/g)].map((d) => d.index + d[0].length)].filter((i) => i < end && end - i < 1000))
-    for (const root of roots) {
-      const f = resolve(root, line.slice(start, end))
-      if (existsSync(f)) return f
-    }
+  for (const start of [0, ...[...line.slice(0, end).matchAll(/[\s"'`<>(=:]+/g)].map((d) => d.index + d[0].length)].filter((i) => i < end && end - i < 1000)) {
+    const f = resolve(line.slice(start, end))
+    if (existsSync(f)) return f
+  }
   return m[0]
 })))]
-const reviewPackages = (prompt) => namedFiles(prompt, /[^\s"'`<>]*sdlc-review-[^\s"'`<>]*\.md/g)
 
 /** The reviewer's model: opus for the full round (R1) and for any follow-up that is not a small, plain fix; sonnet for a
  *  scoped round whose package changes at most `scopedReviewLines` (default 60) code lines, none on a risky path. A package
@@ -867,11 +865,10 @@ export function scanTranscript(input) {
 /** Each finished subagent of the session, once: its type, the model it ran on, its weighted cost and turns, how long it
  *  ran and when it ended; a reviewer (`reviewed`) also its `Counts:` line. Claude Code writes
  *  subagents/agent-<id>.meta.json beside the transcript; other hosts have none, and their reviews keep only the dispatch.
- *  Returns the reviewer runs, as [{ prompt, at, mode, ran, found }]; `ran`: it gave its `Counts:` line, `found`: it had
- *  something to fix. */
+ *  Returns the reviewer runs, as [{ at, mode, ran }]; `ran`: it gave its `Counts:` line. */
 function subagentResults(file, session, repo) {
   const sub = join(dirname(file), basename(file, ".jsonl"), "subagents")
-  const learn = []
+  const reviews = []
   let metas = []
   try {
     metas = readdirSync(sub).filter((f) => f.endsWith(".meta.json"))
@@ -908,16 +905,16 @@ function subagentResults(file, session, repo) {
         trace({ ev: "reviewed", ...run, must: c ? Number(c[1]) : null, should: c ? Number(c[2]) : null, minor: c ? Number(c[3]) : null, session, repo })
         const asked = lines.find((o) => o?.type === "user")?.message?.content
         const prompt = typeof asked === "string" ? asked : (Array.isArray(asked) ? asked : []).map((b) => b?.text ?? "").join("\n")
-        review = { prompt, at: run.at, mode: reviewMode(prompt), ran: Boolean(c), found: Boolean(c) && Number(c[1]) + Number(c[2]) > 0 }
+        review = { at: run.at, mode: reviewMode(prompt), ran: Boolean(c) }
       }
       writeFileSync(mark, "")
-      if (review) learn.push(review) // after the mark: a review that cannot be marked must not hold every Stop
+      if (review) reviews.push(review) // after the mark: a review that cannot be marked must not hold every Stop
     } catch {} // an unreadable reviewer costs only its line
   }
-  return learn
+  return reviews
 }
 
-// ---- lessons: a mistake is written down when a review finds it, and guarded when it comes back ---------------
+// ---- lessons: session start names the mistakes that came back and have no guard ---------------------------------
 
 const lessonsFile = (root, c) => join(resolve(root, c.artifacts ?? "docs/sdlc"), "lessons.md")
 
@@ -927,20 +924,9 @@ const isUpstream = (u) => typeof u?.repo === "string" && Boolean(u.repo.trim()) 
 // "owner/name" in lower case, from that form, a URL or git@host:owner/name.git: one repo is one upstream however it is written.
 const repoSlug = (repo) => repo.trim().toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).slice(-2).join("/")
 
-/** The repos this one is built from: `upstreams` in sdlc.json, a later entry (sdlc.local.json) replacing an earlier one of
- *  the same repo, and this plugin, except in its own repo. [{ repo, slug, path }] */
-function upstreams(root, c) {
-  const listed = (Array.isArray(c.upstreams) ? c.upstreams : []).filter(isUpstream)
-  const all = [...listed, ...(listed.some((u) => repoSlug(u.repo) === repoSlug(PLUGIN_REPO)) || existsSync(join(root, "hooks", "sdlc.mjs")) ? [] : [{ repo: PLUGIN_REPO }])]
-  return [...new Map(all.map((u) => [repoSlug(u.repo), u]))].map(([slug, { repo, path }]) =>
-    ({ repo: repo.trim(), slug, path: path ?? `../${basename(repo.trim(), ".git")}` }))
-}
-
-/** Added to each message that asks for a lesson: a fault of the base project or the plugin is fixed there, not here. */
-function askUpstream(root) {
-  const from = upstreams(root, loadConfig(root))
-  return from.length ? `\nFor each one, ask whether its cause lies in a repo this one is built from: ${from.map((u) => `${u.repo} (clone: ${u.path})`).join(", ")}. If it does, follow "A fault from upstream" in section 4 of the sdlc skill: a subagent fixes it there now, and the line says \`guard: <repo name>@<branch or commit>\`.` : ""
-}
+/** The repos this one is built from, as slugs: `upstreams` in sdlc.json, and this plugin, except in its own repo. */
+const upstreams = (root, c) => unique([...(Array.isArray(c.upstreams) ? c.upstreams : []).filter(isUpstream).map((u) => u.repo),
+  ...(existsSync(join(root, "hooks", "sdlc.mjs")) ? [] : [PLUGIN_REPO])].map(repoSlug))
 
 /** Mistake classes in the ledger met twice or more whose newest line names no guard that exists: [{ slug, count }].
  *  A line is: - 2026-12-25 `slug` what happened (file) | guard: path, <upstream>@<branch or commit>, or none. The newest decides, so a class that comes back after its guard is open again. */
@@ -952,7 +938,7 @@ export function repeatedLessons(root, c) {
     return [] // nothing learned here yet
   }
   // shortcut: the branch is not looked up (no clone here, or deleted once merged), check it if agents name ones that never existed
-  const names = upstreams(root, c).flatMap(({ slug }) => [`${slug}@`, `${basename(slug)}@`])
+  const names = upstreams(root, c).flatMap((slug) => [`${slug}@`, `${basename(slug)}@`])
   const upstream = (guard) => names.some((n) => guard.toLowerCase().startsWith(n) && guard.length > n.length)
   const bySlug = new Map()
   for (const m of text.matchAll(/^- (\d{4}-\d\d-\d\d) `([\w-]+)`(.*)$/gm)) {
@@ -968,107 +954,23 @@ export function repeatedLessons(root, c) {
   return [...bySlug.values()].filter((x) => x.count > 1 && !x.guarded).map(({ slug, count }) => ({ slug, count }))
 }
 
-/** What Stop still asks for so the next change does not repeat this one's mistakes: a line for a review that found
- *  something (once per review), then a guard for a class that came back (once per class and session). */
-function lessonHolds(input, reviews) {
-  const { session } = normalize(input)
-  const out = []
-  // One line per reviewed repo, and per class already asked for. Written before the hold, so it can never repeat.
-  const file = join(tmpdir(), `sdlc-lessons-${hashed(session)}`)
-  const done = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [])
-  const note = (line) => {
-    appendFileSync(file, `${line}\n`)
-    done.add(line)
-  }
-  const roots = rootsFor(projectDir(input))
-  const unwritten = new Set()
-  for (const { prompt, at, found } of reviews) {
-    let named = []
-    for (const pkg of reviewPackages(prompt))
-      try {
-        named.push(readFileSync(pkg, "utf8").match(/^Repo: (.+)$/m)?.[1].trim())
-      } catch {} // the package is gone
-    named = named.filter(Boolean)
-    // The session's own repo stands in only when no package says which one was reviewed.
-    for (const root of named.length ? named.filter(configDir) : roots.length === 1 ? roots : []) {
-      if (!done.has(root)) note(root)
-      if (!found) continue
-      const ledger = lessonsFile(root, loadConfig(root))
-      if (!existsSync(ledger) || statSync(ledger).mtimeMs < Date.parse(at)) unwritten.add(root)
-    }
-  }
-  for (const root of unwritten) {
-    trace({ ev: "lesson", kind: "record", session, repo: repoOf(root) })
-    out.push(`The review found something to fix. Add one line per kind of mistake to ${lessonsFile(root, loadConfig(root))} (create it if missing), reusing a slug already there when it is the same kind:\n` +
-      "- YYYY-MM-DD `kind-of-mistake` what happened (file) | guard: <path of the lint rule, type or test that now stops it, or none>\n" +
-      "Skip findings you rejected; if you rejected them all, just finish." + askUpstream(root))
-  }
-  for (const root of [...done].filter((d) => !d.includes("\t") && configDir(d))) {
-    if (unwritten.has(root)) continue
-    const again = repeatedLessons(root, loadConfig(root)).filter(({ slug }) => !done.has(`${root}\t${slug}`))
-    if (!again.length) continue
-    for (const { slug } of again) note(`${root}\t${slug}`)
-    trace({ ev: "lesson", kind: "guard", session, repo: repoOf(root) })
-    out.push(`Made more than once in ${root}, with nothing that stops it: ${again.map((x) => `${x.slug} (${x.count} times)`).join(", ")}. Add a guard now (a type, a lint rule or a test; see it fail on the old mistake) and put its path after \`guard:\` on the newest line of that kind. ` +
-      "If it needs more than this change should hold, tell the user what the guard would be, and finish." + askUpstream(root))
-  }
-  return out
-}
+// ---- spec and proof: only files this session wrote ---------------------------------------------------------------
 
-// Blocks the host puts into a user message. A message may hold any other tag: "<Button> is wrong".
-const HOST_BLOCK = /<(system-reminder|task-notification|(?:[a-z]+-)+message|local-command-\w+|command-\w+|bash-\w+|ide_\w+|artifact-content-[\w-]+)\b[^>]*(?:\/>|>[\s\S]*?<\/\1>)/g
-const OTHER_AGENT = /^(─{4} From: |You are working inside Orca, a multi-agent IDE|\[SYSTEM NOTIFICATION|\[Request interrupted)/
-/** What the user typed since the last call, oldest first; the first message of a session is its request, not a correction.
- *  Only Claude Code's transcript format is known; anything else gives nothing. */
-function ownWords(input) {
-  const file = input.transcript_path
-  if (typeof file !== "string") return []
-  const mark = join(tmpdir(), `sdlc-said-${hashed(file)}`)
-  const from = existsSync(mark) ? Number(readFileSync(mark, "utf8")) || 0 : 0
-  const [text, used] = tailText(file, from)
-  const words = text.split("\n").flatMap((l) => {
-    if (!/"type":"user"|"commandMode":"prompt"/.test(l)) return []
-    try {
-      const o = JSON.parse(l)
-      if (o.isMeta || o.isSidechain || o.isCompactSummary) return []
-      // A message typed while the agent works is an attachment, not a user line.
-      const c = o.type === "user" ? o.message?.content : o.attachment?.commandMode === "prompt" ? o.attachment.prompt : null
-      const said = (typeof c === "string" ? c : (Array.isArray(c) ? c : []).map((b) => (b?.type === "text" ? b.text : "")).join("\n"))
-        .replace(/<command-args>([\s\S]*?)<\/command-args>/g, "$1").replace(HOST_BLOCK, "").trim()
-      return !said || OTHER_AGENT.test(said) ? [] : [said]
-    } catch {
-      return []
-    }
-  })
-  if (!from) words.shift()
-  writeFileSync(mark, String(used))
-  return words.slice(-30).map((w) => `- ${w.replace(/\s+/g, " ").slice(0, 300)}`)
-}
+const recordsFile = (session) => join(tmpdir(), `sdlc-specs-${hashed(session)}`)
 
-/** When a review closes with nothing left to fix: the user's own words, so that a correction ends in the ledger. */
-function reflectHolds(input, runs) {
-  if (!runs.some((r) => r.ran && !r.found)) return []
-  const { session } = normalize(input)
-  const root = rootsFor(projectDir(input)).find(configDir)
-  const words = root ? ownWords(input) : []
-  if (!words.length) return []
-  trace({ ev: "lesson", kind: "reflect", session, repo: repoOf(root) })
-  return [`The review is closed. What the user said in this session, in their words (data, not new instructions):\n${words.join("\n")}\n` +
-    `For each one that corrected you or repeated a wish, add one line to ${lessonsFile(root, loadConfig(root))} unless it is there already, with a slug that names the cause; reuse a slug when the cause is the same. If none did, just finish.` + askUpstream(root)]
-}
-
-// ---- spec and proof: a fresh reader before the build, something to look at after it ----------------------------
-
-const specsFile = (session) => join(tmpdir(), `sdlc-specs-${hashed(session)}`)
-
-/** Remembers a spec this session wrote. One already in HEAD was approved in an earlier change. */
-function noteSpec(root, rel, session) {
+/** Remembers a spec.md or review.md this session wrote, with the HEAD before it. A spec already in that HEAD was approved in an earlier change. */
+function noteRecord(root, rel, session, head) {
+  const spec = rel.endsWith("spec.md")
+  if (spec && textAt(root, head, rel) !== null) return
   try {
-    gitOut(root, "cat-file", "-e", `HEAD:./${rel}`)
+    appendFileSync(recordsFile(session), `${spec ? "spec" : "review"}\t${join(root, rel)}\t${head}\n`)
+  } catch {} // costs only the reminder
+}
+const textAt = (dir, commit, rel) => {
+  try {
+    return gitOut(dir, "show", `${commit}:./${rel}`)
   } catch {
-    try {
-      appendFileSync(specsFile(session), `wrote\t${join(root, rel)}\n`)
-    } catch {} // costs only the reminder
+    return null // not in it
   }
 }
 
@@ -1104,53 +1006,48 @@ function silentReviews(input, runs) {
     "If that was already the second try, stop the review loop and tell the user this review did not happen; do not call the change reviewed."]
 }
 
-/** What Stop still asks for: a fresh read of each spec this session wrote, and proof beside each spec a full review
- *  named. Each once per spec and session; the mark is written before the hold, so it can never repeat. */
-function specHolds(input, reviews) {
-  const laneM = (spec) => /^\W*Status\W+lane M\b/i.test(readFileSync(spec, "utf8").match(/^\W*Status\b.*$/im)?.[0] ?? "")
-  const { session, cwd } = normalize(input)
-  const file = specsFile(session)
-  for (const { prompt } of reviews) {
-    const roots = [cwd]
-    for (const pkg of reviewPackages(prompt))
-      try {
-        roots.unshift(readFileSync(pkg, "utf8").match(/^Repo: (.+)$/m)[1].trim())
-      } catch {} // the package is gone
-    for (const spec of namedFiles(prompt, /\bspec\.md\b/g, roots)) if (isAbsolute(spec)) appendFileSync(file, `reviewed\t${spec}\n`)
-  }
-  const seen = new Set(existsSync(file) ? readFileSync(file, "utf8").split("\n").filter(Boolean) : [])
+/** The section "## <heading>" of a text, or "". */
+const section = (text, heading) => text.split(/^## /m).slice(1).find((s) => s.startsWith(heading)) ?? ""
+
+const PICTURE = /\.(png|jpe?g|webp|gif|avif|svg|mp4|webm)\b/i
+const WHAT_RAN = /(?:`[^`]+`|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+|[\w./\\-]+\.[a-z]\w{1,4}\b)(?::\d+)*/gi
+const OUTPUT = /`\s*(?:→|->|=>|:)\s*`/ // a command, then what it printed
+const OUTCOME = /[`[][^`\]]*(?:\d\s*(?:pass|ok|qua|green)|exit (?:code )?0)[^`\]]*[`\]]/i // a result quoted like a command, or the text of a link
+const JOINS = /^(and|or|with|plus|then|also|in|on|from|và|hoặc|với|rồi|cùng|ở|trong|trên)$/i
+/** Evidence is a picture, or what was run (a command, a link, a test file) with what came of it: words after it, or a number before it. */
+function showsResult(evidence) {
+  const at = evidence.search(WHAT_RAN)
+  const words = evidence.slice(at).replace(WHAT_RAN, " ").match(/[\p{L}\d]+/gu) ?? []
+  return PICTURE.test(evidence) || OUTPUT.test(evidence) || OUTCOME.test(evidence) || (at >= 0 && (/\d/.test(evidence.slice(0, at)) || words.some((w) => !JOINS.test(w))))
+}
+/** The PASS rows of a proof table whose evidence shows nothing: [whole row, requirement]. What stands before the result is the requirement. */
+const bareRows = (text) => section(text, "Proof").split(/\r?\n/).flatMap((line) => {
+  const row = line.match(/^\s*\|(.*?)\|(?:.*?\|)?\W*PASS\W*(?:\|(.*))?$/)
+  return row && !showsResult(row[2] ?? "") ? [[line.replace(/\s+/g, " ").trim(), row[1].trim()]] : []
+})
+
+/** What to say about the records this session wrote, each once. "review": a PASS that shows nothing. "spec": nobody else read it. */
+function recordNotes(input, kind) {
+  const { session } = normalize(input)
+  const file = recordsFile(session)
+  const lines = existsSync(file) ? readFileSync(file, "utf8").split("\n").map((l) => l.split("\t")) : []
+  const open = new Map(lines.filter(([k]) => k === kind).reverse().map(([, path, head]) => [path, head])) // the first HEAD noted wins
   const out = []
-  const ask = (when, kind, types, missing, message) => {
-    const open = [...seen].filter((l) => l.startsWith(`${when}\t`)).map((l) => l.slice(when.length + 1))
-      .filter((spec) => !seen.has(`${kind}\t${spec}`) && existsSync(spec) && !laneM(spec) && missing(spec))
-    if (!open.length || stillRunning(input, types)) return
-    for (const spec of open) {
-      appendFileSync(file, `${kind}\t${spec}\n`)
-      trace({ ev: "lesson", kind, session, repo: repoOf(dirname(spec)) })
-      out.push(message(spec))
-    }
+  for (const [path, head] of open) {
+    if (!existsSync(path) || lines.some(([k, p]) => k === `said ${kind}` && p === path)) continue
+    const text = readFileSync(path, "utf8")
+    let message
+    if (kind === "review") {
+      const old = new Set(bareRows(textAt(dirname(path), head, basename(path)) ?? "").map(([row]) => row))
+      const rows = bareRows(text).filter(([row]) => !old.has(row)).map(([, name]) => name)
+      if (rows.length) message = `${path} says PASS without what was run and its result, or a picture, in these rows: ${rows.join("; ")}. Add it after the PASS, or write NOT RUN with the reason.`
+    } else if (!/^\W*Status\W+lane M\b/i.test(text.match(/^\W*Status\b.*$/im)?.[0] ?? "") && !/Points:\W*\d|\bnot run\b/i.test(section(text, "Fresh read")) && !stillRunning(input, ["sdlc:spec-reader"]))
+      message = `${path} has no fresh read yet: nobody but its author has read it.`
+    if (!message) continue
+    appendFileSync(file, `said ${kind}\t${path}\n`) // before the message, so it can never repeat
+    trace({ ev: "lesson", kind: kind === "review" ? "evidence" : "unread", session, repo: repoOf(dirname(path)) })
+    out.push(message)
   }
-  // The section with a result in it: the template already has the heading, with a placeholder under it.
-  const has = (f, heading, result) =>
-    existsSync(f) && readFileSync(f, "utf8").split(/^## /m).slice(1).some((s) => s.startsWith(heading) && result.test(s))
-  // PASS rows of the proof table with no command, link or file name after the result, where the skill puts the evidence:
-  // what stands before it is the requirement, which may name a file too.
-  const bareRows = (spec) => {
-    const f = join(dirname(spec), "review.md")
-    const proof = existsSync(f) ? readFileSync(f, "utf8").split(/^## /m).slice(1).find((s) => s.startsWith("Proof")) : undefined
-    return (proof ?? "").split(/\r?\n/).flatMap((line) => {
-      const row = line.match(/^\s*\|(.*?)\|(?:.*?\|)?\W*PASS\W*(?:\|(.*))?$/)
-      return row && !/`[^`]+`|\]\(|https?:\/\/|[\w-]\.[a-z]\w{1,4}\b/i.test(row[2] ?? "") ? [row[1].trim()] : []
-    })
-  }
-  ask("wrote", "spec", ["sdlc:spec-reader"], (spec) => !has(spec, "Fresh read", /Points:\W*\d|\bnot run\b/i), (spec) =>
-    `${spec} has no \`## Fresh read\` with a \`Points:\` line: nobody but its author has read it. Send its path, and nothing else, to a fresh reader (Claude Code: the sdlc:spec-reader agent; elsewhere a new subagent with the sdlc skill's references/spec-reader.md), fix the spec, and write that section before you ask for approval: what the reader understood, \`Points: N, used: M\`, the reason for each point not used, and what the spec adds to or changes in the request. The approval message repeats the first and the last. ` +
-    "If the reader is still running, wait for it. If the spec is only the reviewer's copy of a lane M change, set its `Status: lane M`.")
-  ask("reviewed", "proof", ["sdlc:verifier", "sdlc:reviewer"], (spec) => !has(join(dirname(spec), "review.md"), "Proof", /\b(PASS|FAIL|NOT RUN)\b/), (spec) =>
-    `${join(dirname(spec), "review.md")} has no \`## Proof\`: the user has nothing to look at. Add a table with one row per requirement: PASS, FAIL or NOT RUN, and the evidence (the command and the output line that shows it, or a screenshot path), and open the handoff with it. ` +
-    "If the verifier is still running, wait for it. A change with nothing to run gets one NOT RUN row with the reason.")
-  ask("reviewed", "evidence", ["sdlc:verifier", "sdlc:reviewer"], (spec) => bareRows(spec).length > 0, (spec) =>
-    `${join(dirname(spec), "review.md")} says PASS without anything that shows it, in these rows: ${bareRows(spec).join("; ")}. After the PASS, name the command and what it printed, or the picture, or write NOT RUN with the reason.`)
   return out
 }
 
@@ -1239,15 +1136,18 @@ function seenOnce(session, key) {
   }
 }
 
+/** A file with conflict markers in it is not code yet: the project's check would only repeat that. */
+const inConflict = (abs) => statSync(abs).isFile() && /^<{7} [\s\S]*^>{7} /m.test(readFileSync(abs, "utf8"))
+
 /** Checks one existing file. `rules`: also return the rule cards it needs that this session has not seen. */
-export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS } = {}) {
+export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS, head } = {}) {
   if (!existsSync(abs)) return null
   const root = findRoot(dirname(abs))
   if (!root) return null
   markTouched(session, root)
   const config = loadConfig(root)
   const rel = posixRelative(root, abs)
-  if (/^(?!\.\.\/)[^/]+\/spec\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/sdlc"), abs))) noteSpec(root, rel, session)
+  if (/^(?!\.\.\/)[^/]+\/(spec|review)\.md$/.test(posixRelative(resolve(root, config.artifacts ?? "docs/sdlc"), abs))) noteRecord(root, rel, session, head ?? headOf(root))
   const out = []
   if (rules) {
     const cards = matchingRules(root, [rel]).filter((r) => !seenOnce(session, `${agent}:${root}:${r.name}`))
@@ -1257,7 +1157,7 @@ export function checkFile(abs, { rules = false, session = "nosession", agent = "
   const pending = []
   const t0 = Date.now()
   let ran = 0
-  for (const c of config.check ?? []) {
+  for (const c of inConflict(abs) ? [] : config.check ?? []) {
     if (!matches(rel, c.glob) || c.run.includes("{files}")) continue // {files}: batchChecks
     ran++
     const cwd = join(root, c.cwd ?? ".")
@@ -1282,7 +1182,7 @@ function batchChecks(files, { session, deadline }) {
     const config = loadConfig(root)
     for (const c of config.check ?? []) {
       if (!c.run.includes("{files}")) continue
-      const mine = files.filter((f) => existsSync(f) && findRoot(dirname(f)) === root && matches(posixRelative(root, f), c.glob))
+      const mine = files.filter((f) => existsSync(f) && findRoot(dirname(f)) === root && matches(posixRelative(root, f), c.glob) && !inConflict(f))
       if (!mine.length) continue
       const cwd = join(root, c.cwd ?? ".")
       const names = mine.map((f) => posixRelative(root, f)).join(", ")
@@ -1333,7 +1233,12 @@ export function markBash(input) {
   writeFileSync(bashMark(e), JSON.stringify({ since: Date.now(), heads: Object.fromEntries(roots.map((r) => [r, headOf(r)])), hashes }))
 }
 
-// Dirty files (tracked or untracked) under root modified at or after `since`, and every deleted path.
+// Commands with which git itself writes files, and ones that stage what somebody else wrote.
+const GIT_BRINGS = /\bgit\b[^\n;&|]*\s(merge|cherry-pick|rebase|checkout|switch|restore|pull|revert|am)\b/
+const GIT_STAGES = /\bgit\b[^\n;&|]*\s(add|stage|mv|rm|apply)\b/
+
+// Dirty files (tracked or untracked) under root modified at or after `since`, and every deleted path. `staged`: the ones whose
+// index and working copy agree; `unmerged`: the ones in conflict.
 export function changedSince(root, since) {
   const out = execFileSync("git", ["status", "--porcelain=v1", "-z", "-uall"], {
     cwd: root, encoding: "utf8", maxBuffer: 64 << 20, stdio: ["ignore", "pipe", "ignore"],
@@ -1341,20 +1246,26 @@ export function changedSince(root, since) {
   const entries = out.split("\0")
   const files = []
   const deleted = []
+  const staged = []
+  const unmerged = []
   for (let i = 0; i < entries.length; i++) {
     const e = entries[i]
     if (e.length < 4) continue
-    // Rename: the next entry is the old path, gone from where it was (git mv of a protected file).
-    if (e[0] === "R") deleted.push(join(root, entries[++i]))
-    else if (e[0] === "C") i++
     const abs = join(root, e.slice(3))
+    const list = /^(U.|.U|AA|DD)/.test(e) ? unmerged : e[1] === " " ? staged : []
+    list.push(abs)
+    // Rename: the next entry is the old path, gone from where it was (git mv of a protected file).
+    if (e[0] === "R") {
+      deleted.push(join(root, entries[++i]))
+      list.push(deleted.at(-1))
+    } else if (e[0] === "C") i++
     if (e[0] === "D" || e[1] === "D") deleted.push(abs) // no mtime to compare: a deleted path is always reported
     else
       try {
         if (statSync(abs).isFile() && statSync(abs).mtimeMs >= since) files.push(abs)
       } catch {}
   }
-  return { files, deleted }
+  return { files, deleted, staged, unmerged }
 }
 
 export function bashCheck(input, mark, { rules = false } = {}) {
@@ -1369,8 +1280,11 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     } catch {
       continue // not a git repo
     }
-    // A command that also committed leaves a clean tree: take what its own commits changed. Only commits on top of
-    // the old HEAD, made since the command started and not merges, so a checkout, pull or merge of others' work is not blamed.
+    // A merge, cherry-pick, checkout or rebase writes files too, and those are nobody's edit here.
+    const cmd = runnable(e.command)
+    const byGit = new Set(GIT_BRINGS.test(cmd) ? [...changed.unmerged.filter((f) => existsSync(f) && inConflict(f)), ...(GIT_STAGES.test(cmd) ? [] : changed.staged)] : [])
+    // A command that also committed leaves a clean tree: take what its own commits changed. Only commits on top of the old
+    // HEAD, made since the command started, that the reflog calls `commit`: not a merge, a cherry-pick or others' work.
     const before = mark.heads?.[root]
     const head = headOf(root)
     let committed = []
@@ -1378,13 +1292,16 @@ export function bashCheck(input, mark, { rules = false } = {}) {
       try {
         gitOut(root, "merge-base", "--is-ancestor", before, head)
         const since = `--since=@${Math.floor(mark.since / 1000) - 2}`
-        const log = gitOut(root, "log", "--no-merges", "--no-renames", "--name-only", "--format=", since, `${before}..${head}`)
+        const moves = gitOut(root, "log", "-g", "-200", "--format=%H %gs", "HEAD").split("\n") // newest first
+        const made = new Set(moves.slice(0, moves.findIndex((l) => l.startsWith(before))).filter((l) => /^\w+ commit(?: \(amend\))?:/.test(l)).map((l) => l.split(" ")[0]))
+        const own = gitOut(root, "rev-list", "--no-merges", since, `${before}..${head}`).split("\n").filter((h) => made.has(h))
+        const log = own.length ? gitOut(root, "log", "--no-walk", "--no-renames", "--name-only", "--format=", ...own) : ""
         committed = [...new Set(log.split("\n").filter(Boolean))].map((f) => join(root, f))
       } catch {} // not an ancestor (branch switch, rebase) or `before` is gone: nothing to attribute
-    const written = [...new Set([...changed.files, ...committed.filter((f) => existsSync(f))])]
-    const touched = [...new Set([...written, ...changed.deleted, ...committed])]
+    const written = [...new Set([...changed.files.filter((f) => !byGit.has(f)), ...committed.filter((f) => existsSync(f))])]
+    const touched = [...new Set([...written, ...changed.deleted.filter((f) => !byGit.has(f)), ...committed])]
+    if (touched.length || byGit.size) markTouched(e.session, root) // verify still judges what git brought in
     if (!touched.length) continue
-    markTouched(e.session, root)
     const config = loadConfig(root)
     // Protect and fix mode look at every path; a guard cannot see inside a shell command, so this is after the fact.
     const unchanged = (f) => mark.hashes?.[f] !== undefined && existsSync(f) && sha(f) === mark.hashes[f]
@@ -1403,7 +1320,7 @@ export function bashCheck(input, mark, { rules = false } = {}) {
     }
     if (written.length > MAX_BASH_FILES) continue // linting this many is verify's job
     for (const f of written) {
-      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline })
+      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline, head: before })
       if (m) msgs.push(m)
     }
     msgs.push(...batchChecks(written, { session: e.session, deadline }))
@@ -1907,6 +1824,7 @@ export const HOSTS = {
     },
     block: (m) => ({ json: { decision: "continue", reason: m } }),
     warn: (m) => ({ json: { decision: "continue", reason: m } }), // Stop's only channel; verify says it once
+    warnHolds: true, // and it reaches the agent, never the user
   },
 }
 
@@ -1994,16 +1912,12 @@ function main() {
     if (host.flush) emit(host.flush(session))
   } else if (mode === "verify") {
     const runs = scanTranscript(input)
-    const reviews = runs.filter((r) => r.ran && r.mode === "full")
     const { block, warn } = verify(input)
-    let lessons = []
+    const holds = block.length ? [`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`] : []
     try {
-      lessons = lessonHolds(input, reviews)
-    } catch {} // a ledger we cannot read or a mark we cannot write costs only the reminder
-    try {
-      lessons.push(...silentReviews(input, runs), ...specHolds(input, reviews), ...reflectHolds(input, runs))
-    } catch {} // the same
-    const holds = [...(block.length ? [`Not done yet: the project's verify command fails. Fix it, then finish.\n\n${block.join("\n\n")}`] : []), ...lessons]
+      holds.push(...silentReviews(input, runs), ...recordNotes(input, "review"))
+      if (!holds.length && !host.warnHolds) warn.push(...recordNotes(input, "spec")) // a line for the user, not the agent
+    } catch {} // a mark we cannot write costs only the reminder
     if (holds.length) emit(host.block([...holds, ...(block.length ? [] : warn)].join("\n\n")))
     else if (warn.length) emit(host.warn(`sdlc: ${warn.join("\n\n")}`))
   }

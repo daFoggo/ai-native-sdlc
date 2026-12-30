@@ -16,6 +16,8 @@ author's report is a claim, not evidence. You change nothing: no edits, no commi
 - The spec and plan when given: what was asked and what was decided. A statement about the environment (in the
   spec, the plan or the dispatch: "no proxy in front", "only one caller") is an assumption: check it in the repo
   or its config, and list what you could not check under `Not checked`, never as checked and fine.
+- Pictures, when a folder is given: each built screen beside its design reference. Open every pair. A difference you see that the
+  author's list does not explain is a Should fix.
 - The mode: **full** (first review of the change) or **scoped** (a re-review of a fix, with the open findings).
 
 ## Full mode

@@ -9,3 +9,9 @@
 - 2026-12-28 `fix-broke-other` the fix for a filter that dropped too much let mail of other agents through, and evidence was then looked for in the requirement itself (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-28 `spec-left-open` the spec did not say where evidence stands in the table, the code guessed, and two fix passes guessed wrong (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-28 `path-shape-missed` a repo name was compared as raw text, so `owner/name` in a guard and a URL in the config were not recognised as the same repo, though the message and the reference offer both (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `others-work-blamed` Stop held a session for the lessons of an old worktree, and files from a cherry-pick or merge were reported as its edits (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `loose-text-match` a PASS counted as shown when it only named a command or a file, with no result (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `fix-broke-other` skipping every unmerged path also skipped the ones the same command had resolved, a protected file among them (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `marked-before-shown` the fresh-read line was marked as said and then dropped when verify failed, and on one host it held the agent it should not hold (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `loose-text-match` two command names, or a file with a line number, still counted as a result (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `others-work-blamed` rows of a proof table from an earlier change were held against the session that only edited the file (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
