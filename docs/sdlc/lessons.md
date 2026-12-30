@@ -15,3 +15,4 @@
 - 2026-12-30 `marked-before-shown` the fresh-read line was marked as said and then dropped when verify failed, and on one host it held the agent it should not hold (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-30 `loose-text-match` two command names, or a file with a line number, still counted as a result (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-30 `others-work-blamed` rows of a proof table from an earlier change were held against the session that only edited the file (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2026-12-30 `scope-added` a hand-off rule nobody asked for went into the change and silenced the "no fresh read" line for committed drafts (skills/sdlc/references/rare-cases.md) | guard: none

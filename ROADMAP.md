@@ -80,6 +80,7 @@ history.
 
 | Version | What changed |
 |---|---|
+| 0.14.1 | Every saved spec opens with the request quoted word for word, wherever it came from, so the fresh readers can see what the spec dropped. |
 | 0.14.0 | Trimmed. SKILL.md fits in one read; provider details, rare cases and upstream faults are in files read only when needed. Minor findings alone cost no extra round, and a change nobody can use yet gets no verifier. Screens are compared with the design reference by pictures while building. Stop holds for three reasons instead of eight and judges only the session's own work. Files that git brings in, and files in conflict, are no longer treated as edits. A PASS needs a result, not only a name. |
 | 0.13.0 | Every fix pass that changes code gets a scoped review, minor fixes too. Stop asks for the evidence behind a `PASS`, and shows the user's own words when a review closes. `{files}` in a `check`. |
 | 0.12.0 | The board (0.7.0 to 0.11.1) is removed: less to keep in step with every change. The trace stays. The default artifacts folder is `docs/sdlc`, no longer `docs/work`. |
