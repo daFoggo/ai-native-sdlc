@@ -1012,12 +1012,13 @@ const section = (text, heading) => text.split(/^## /m).slice(1).find((s) => s.st
 const PICTURE = /\.(png|jpe?g|webp|gif|avif|svg|mp4|webm)\b/i
 const WHAT_RAN = /(?:`[^`]+`|\[[^\]]*\]\([^)]*\)|https?:\/\/\S+|[\w./\\-]+\.[a-z]\w{1,4}\b)(?::\d+)*/gi
 const OUTPUT = /`\s*(?:→|->|=>|:)\s*`/ // a command, then what it printed
+const OUTCOME = /[`[][^`\]]*(?:\d\s*(?:pass|ok|qua|green)|exit (?:code )?0)[^`\]]*[`\]]/i // a result quoted like a command, or the text of a link
 const JOINS = /^(and|or|with|plus|then|also|in|on|from|và|hoặc|với|rồi|cùng|ở|trong|trên)$/i
 /** Evidence is a picture, or what was run (a command, a link, a test file) with what came of it: words after it, or a number before it. */
 function showsResult(evidence) {
   const at = evidence.search(WHAT_RAN)
   const words = evidence.slice(at).replace(WHAT_RAN, " ").match(/[\p{L}\d]+/gu) ?? []
-  return PICTURE.test(evidence) || OUTPUT.test(evidence) || (at >= 0 && (/\d/.test(evidence.slice(0, at)) || words.some((w) => !JOINS.test(w))))
+  return PICTURE.test(evidence) || OUTPUT.test(evidence) || OUTCOME.test(evidence) || (at >= 0 && (/\d/.test(evidence.slice(0, at)) || words.some((w) => !JOINS.test(w))))
 }
 /** The PASS rows of a proof table whose evidence shows nothing: [whole row, requirement]. What stands before the result is the requirement. */
 const bareRows = (text) => section(text, "Proof").split(/\r?\n/).flatMap((line) => {
@@ -1136,7 +1137,7 @@ function seenOnce(session, key) {
 }
 
 /** A file with conflict markers in it is not code yet: the project's check would only repeat that. */
-const inConflict = (abs) => /^<{7} [\s\S]*^>{7} /m.test(readFileSync(abs, "utf8"))
+const inConflict = (abs) => statSync(abs).isFile() && /^<{7} [\s\S]*^>{7} /m.test(readFileSync(abs, "utf8"))
 
 /** Checks one existing file. `rules`: also return the rule cards it needs that this session has not seen. */
 export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS, head } = {}) {

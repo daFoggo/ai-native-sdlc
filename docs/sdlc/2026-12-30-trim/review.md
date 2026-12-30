@@ -19,6 +19,14 @@ The findings as the orchestrator handed them over; the reviewer's full reply is 
 6. **Should.** `git merge --squash` and `git cherry-pick -n` followed by a commit, and `git restore --source`, still count as edits. **Fixed as asked**: named in
    REFERENCE.md and in Areas of concern; no code.
 
+## R2, scoped since fc67dde: must=1 should=1
+Snapshot (R2): 9ec40a9. Findings 1 to 6 are closed.
+
+7. **Must.** A submodule in conflict is a folder: reading it for conflict markers crashed the whole check after the command. **Fixed** in `inConflict`, which
+   every caller uses. Test: `a submodule in conflict does not stop the check of the other files`.
+8. **Should.** A result in backticks or in the text of a link was refused (`` `npm test` (`12 pass`) ``). **Fixed**: a quoted count of passes or `exit 0` is a
+   result. Test: the new rows in `a PASS in a proof table this session wrote ...`.
+
 ## Proof
 
 | Requirement | Result | Evidence |

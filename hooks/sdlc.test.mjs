@@ -2002,6 +2002,7 @@ test("a PASS in a proof table this session wrote names what ran and its result, 
   for (const bare of ["`npm test`", "ran `npm test`.", "drawer.spec.ts", "example page, `access.spec.ts`", "http://localhost:3000/users", "[the run](https://ci/runs/1)",
     "`npm test`, `pnpm check`", "`npm test` and `npm run lint`", "`a.spec.ts` và `b.spec.ts`", "a.spec.ts, b.spec.ts", "drawer.spec.ts:12"]) assert.match(rows(`| 1 | PASS | ${bare} |`).stop(), /: 1\./, bare)
   for (const fine of ["| 1 | PASS | http://localhost:3000/users lists both |", "| 1 | PASS | shots/HOME.PNG |", "| 1 | a | PASS | `npm test`: 3 pass |", "| 1 | PASS | 3 pass (`npm test`) |", "| 1 | PASS | `curl /x` → `200 OK` |", "| 1 | PASS | `curl /x`: `200 OK` |", "| 1 | PASS | `npm test` and `npm run lint` pass |",
+    "| 1 | PASS | `npm test` (`12 pass, 0 fail`) |", "| 1 | PASS | `npm test`, `12 passed` |", "| 1 | PASS | `npm test` `exit 0` |", "| 1 | PASS | [12 of 12 pass](https://ci/runs/1) |",
     "| 1 | PASS | drawer.spec.ts qua |", "| 1 | PASS | [picture](a.png) |", "| 1 | PASS | shots/home.png |", "| 1 | FAIL | broken |\n| 2 | NOT RUN | no phone |"]) assert.equal(rows(fine).stop(), "", fine)
 })
 
@@ -2169,6 +2170,21 @@ test("a conflict the same command resolved is the session's edit; one still open
   const out = r.shell("git merge up; echo 'bad resolved' > a.ts; echo mine > vendor/x.ts")
   assert.match(out, /check failed on a\.ts/)
   assert.match(out, /vendor\/x\.ts is protected/)
+})
+
+test("a submodule in conflict does not stop the check of the other files", () => {
+  const r = gitRepo()
+  const at = (branch, commit) => {
+    r.git("checkout", "-q", branch)
+    r.git("update-index", "--add", "--cacheinfo", `160000,${commit},sub`)
+    r.git("commit", "-qm", `sub on ${branch}`)
+  }
+  r.git("checkout", "-qb", "mine")
+  mkdirSync(join(r.root, "sub"))
+  at("up", "1".repeat(40))
+  at("mine", "2".repeat(40))
+  mkdirSync(join(r.root, "sub"), { recursive: true })
+  assert.match(r.shell("git merge up; echo mine > vendor/x.ts"), /vendor\/x\.ts is protected/)
 })
 
 test("a file with an open merge conflict is not checked; once resolved it is", () => {
