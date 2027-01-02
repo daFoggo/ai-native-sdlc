@@ -58,7 +58,7 @@ one runs for dozens of turns.
      handoff and CI runs everything, which covers a test the import graph does not link to the change.
    - `verifyFull`: `[{glob, run}]`, the slow checks of CI (browser tests, an image build) with the files each is for. The agent runs the ones that match
      before the first push; no hook does. Look at which CI steps turned red in the last weeks, and read why. When the cause is mostly that CI is another system than
-     this machine (Linux text and fonts, a missing local file, a browser only CI has) or a commit nobody tried as it was pushed, give the repo one command that checks out the last commit in the
+     this machine (Linux text and fonts, a missing local file, a browser only CI has) or a commit nobody tried as it was pushed, offer the repo (it needs Docker or another container runtime on the machine) one command that checks out the last commit in the
      container image CI uses, runs the commands CI runs and repeats the changed browser tests three times, and a pre-push hook that refuses code it did not see. An example:
      [khanh-linh-furniture](https://github.com/daFoggo/khanh-linh-furniture/blob/main/tooling/rehearse.ts).
    - `delegated`: what the owner hands to the agent, from `spec`, `merge` and `last-round`. Ask once, and write only what they say; otherwise leave it out.

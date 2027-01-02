@@ -35,7 +35,8 @@ break code it does not touch; when a signature or behavior changes, grep the cal
    test that restates the implementation or asserts on internals or mock calls where the visible result could be checked.
 
 Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.
-When the cause is a pattern and not one slip, name the pattern and every place in the repo where it occurs, so one fix covers all.
+When the cause is a pattern and not one slip, name the pattern and every place in the repo where it occurs, old code too: they belong to that one
+finding, and its fix covers them all.
 Re-read the lines before you report. No style taste, no "consider", nothing a linter or the formatter owns.
 
 ## Scoped mode
@@ -50,8 +51,9 @@ fix diff goes under "Outside scope" and never reopens the loop. This is what mak
 - **Should fix**: risky logic without a test, real slowness, a near-copy that must change together.
 - **Minor**: everything else worth a line. Minor never blocks a round; the author fixes it in the same
   pass as the others.
-- **Pre-existing**: a fault that was there before this change and that the change does not make worse. List it last, and do not count
-  it: the author puts it in the debt file or fixes it on its own.
+
+A fault that was there before this change, that the change does not make worse and that no finding above covers, goes last under `Pre-existing:`, with its
+severity word. It is not counted and costs no round. In an audit of a whole repo every fault is old: there, count them all.
 
 ## Output
 
