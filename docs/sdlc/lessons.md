@@ -20,3 +20,4 @@
 - 2027-01-02 `child-outlives-kill` the time limit ended the shell but not the program it had started, which then wrote over the next edit; the test only tried a program that writes before the limit (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2027-01-02 `loose-text-match` PowerShell comments, escapes and argument forms hid a banned command, and a file name ending in .sh counted as a shell (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2027-01-02 `docs-behind-code` README and workflow.html kept a flat "no round four" after the owner could hand one over (README.md, docs/workflow.html) | guard: none
+- 2027-01-02 `child-outlives-kill` the first fix ended children by their parent link, which Git Bash cuts when a shim does `exec node`; the test had no shim (hooks/timed.mjs) | guard: hooks/sdlc.test.mjs

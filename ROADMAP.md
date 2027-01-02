@@ -39,6 +39,8 @@ history.
       record would hold an agent for a missing line, which [ARCHITECTURE.md](docs/ARCHITECTURE.md#2-when-a-hook-may-block) rules out. The trace could still list it.
 - [ ] `verifyFull` is matched by the agent, not by a command. Add one that prints the matching checks if runs are missed.
 - [ ] PowerShell: text built from variables, `& 'npm'` and `"$(...)"` are not read. Needs PowerShell's own parser, half a second for each command.
+- [ ] Bash tool: a ban written as `(^|[;&|\s])npm` does not match right after the quote of `bash -c 'npm ...'` (in PowerShell the quote is taken off).
+      Closing it is a new hold for old configs.
 
 ## Decided against
 
@@ -46,7 +48,7 @@ history.
   `unguarded.mjs` (224 lines, 273 of tests) undid each added line and replaced block in a temporary worktree, ran the changed tests, and named what
   stayed green. Measured on 50 lessons of one project: a machine could find about 10, about 7 without a browser; 23 were cases that both code and test
   forgot, which only a reader sees. Left out of 0.14.0, whose aim was less to maintain, and again after the audit of 2027-01-02: 4 of 12 sampled would
-  fall to "see it fail for the right reason", which the skill already asks for. No tag was kept; the idea is described here.
+  fall to "see it fail for the right reason", which the skill already asks for. The commits are kept under the tag `archive/tests-on-old-code`.
 
 ## Open: other agent hosts
 

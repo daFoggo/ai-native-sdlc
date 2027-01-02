@@ -20,6 +20,17 @@ before this release nothing of PowerShell was seen at all.
 
 Every fix in the hooks was seen failing first. The whole suite on the result: 177 of 177.
 
+## R2, scoped. Snapshot: b8b1259
+Fresh reviewer Opus 5.6: must=1 should=1 minor=1. Findings 2 to 10 addressed, the rejection of 8 holds (listing 12,702 entries 19 ms, one by one 53 ms).
+1. Must, finding 1 was not closed on Windows: a shim of npm or pnpm does `exec node`, Git Bash then loses the parent link, and `taskkill /T` missed the
+   formatter in 5 of 7 command forms: fixed, `hooks/timed.mjs` ends the whole process group. Four forms in the test, three of them seen failing first.
+2. Should, `powershell` as an argument (`gh pr create -l powershell -t '...'`, `git switch powershell` on the line before) made a mention count as a command:
+   fixed, it counts only where a command starts.
+3. Minor, `bash -ce`, `pwsh -cwa`, `pwsh -Command ('...')` were not seen: fixed.
+
+Outside this change: in the Bash tool a ban written as `(^|[;&|\s])npm` does not match right after the quote of `bash -c 'npm ...'`. It was so before; a line
+in ROADMAP, since closing it is a new hold for old configs.
+
 ## Proof
 | Requirement | Result | Evidence |
 |---|---|---|

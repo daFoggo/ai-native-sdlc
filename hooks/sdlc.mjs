@@ -146,13 +146,9 @@ function run(cmd, cwd, config, timeoutMs) {
   return { ok: false, pending, out }
 }
 
-// Ends what a command started too: spawnSync's own limit ends only the shell, and a formatter left alive would write
-// over the next edit. Exit 124: the time was over.
-const TREE = `const { spawn, spawnSync } = require("node:child_process"), [cmd, ms] = process.argv.slice(1), win = process.platform === "win32"
-const p = spawn("bash", ["-c", cmd], { stdio: "ignore", detached: !win })
-p.on("error", () => process.exit(1)).on("exit", (code) => process.exit(code === 0 ? 0 : 1))
-setTimeout(() => { p.removeAllListeners("exit"); try { win ? spawnSync("taskkill", ["/T", "/F", "/PID", String(p.pid)]) : process.kill(-p.pid, "SIGKILL") } catch {} process.exit(124) }, Number(ms))`
-const timedOut = (cmd, cwd, config, ms) => spawnSync(process.execPath, ["-e", TREE, cmd, String(ms)], { cwd, env: env(config), stdio: "ignore" }).status === 124
+/** Runs a command that writes to files; true when its time was over and it was ended with all it had started. */
+const timedOut = (cmd, cwd, config, ms) =>
+  spawnSync(process.execPath, [join(import.meta.dirname, "timed.mjs"), cmd, String(ms)], { cwd, env: env(config), stdio: "ignore" }).status === 124
 
 const tail = (text, n = 30) => text.split("\n").slice(-n).join("\n")
 const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`
@@ -351,7 +347,7 @@ function guardDispatch(e) {
 export function runnable(command, powershell = false) {
   // PowerShell escapes with a backtick or by doubling the quote; a backslash is an ordinary character there.
   if (powershell) {
-    const RUNS = /(?<![\w.-])(?:(?:ba|z|da)?sh(?:\.exe)?\s(?:[^;|&\n]*\s)?-[a-z]*c|(?:powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-c(?:o|om|omm|omma|omman|ommand)?:?|powershell(?:\.exe)?\s+(?:-?\w+\s+)*|cmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|(?:iex|Invoke-Expression)(?:\s+-c[a-z]*)?[\s:(]*|ssh(?:\s+-\S+)*\s+\S+)\s*$/i
+    const RUNS = /(?:(?<![\w.-])(?:(?:ba|z|da)?sh(?:\.exe)?\s(?:[^;|&\n]*\s)?-[a-z]{0,2}c[a-z]{0,2}|(?:powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-c(?:o|om|omm|omma|omman|ommand|ommandWithArgs|wa)?[\s:(]*|cmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|(?:iex|Invoke-Expression)(?:\s+-c[a-z]*)?[\s:(]*|ssh(?:\s+-\S+)*\s+\S+)|(?:^|[\n;|&({])[ \t]*(?:\S*[\\/])?powershell(?:\.exe)?[ \t]+(?:-?\w+[ \t]+)*)\s*$/i
     return command.replace(/`[\s\S]|@'\r?\n[\s\S]*?\n'@|@"\r?\n[\s\S]*?\n"@|'(?:[^']|'')*'|"(?:`[\s\S]|""|[^"`])*"|<#[\s\S]*?#>|(?<=^|[\s;(){}|&])#[^\n]*/g, (q, at, s) => (q[0] === "`" ? q : /^<?#/.test(q) ? " " : RUNS.test(s.slice(Math.max(0, at - 300), at)) ? ` ${q.replace(/^@?['"]|['"]@?$/g, "")} ` : "''"))
   }
   const RUNS = /(?:\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*|\beval|\bssh(?:\s+-\S+)*\s+\S+)\s*$/

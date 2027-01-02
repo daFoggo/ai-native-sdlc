@@ -2190,6 +2190,10 @@ test("PowerShell (real payload): the bans and gates of the shell hold there too"
     'powershell "npm install x"',
     'powershell -ExecutionPolicy Bypass "npm install x"',
     'pwsh -Command:"npm install x"',
+    "pwsh -Command ('npm install x')",
+    "pwsh -cwa 'npm install x'",
+    "bash -ce 'npm install x'",
+    'ls; powershell "npm install x"',
   ]) assert.equal(kind(bad), "denyBash", bad)
   for (const ok of [
     "git commit -m \"docs: never npm install x\"",
@@ -2197,6 +2201,8 @@ test("PowerShell (real payload): the bans and gates of the shell hold there too"
     "Set-Content a.md @'\nit's: npm install x\n'@",
     "Set-Content a.md @\"\nsay \"npm install x\"\n\"@",
     "pnpm add x",
+    "git switch powershell\ngit commit -m 'never npm install x'",
+    "gh pr create -l powershell -t 'never npm install x'",
     'Select-String -Path ci.sh -SimpleMatch "use npm install"',
     'Select-String -Path run-powershell.md -Pattern "use npm install"',
   ]) assert.equal(kind(ok), null, ok)
@@ -2337,12 +2343,17 @@ test("check.fix that fails or hangs never hides the check", () => {
   assert.equal(readFileSync(join(slow, "a.ts"), "utf8"), "whole")
   // one that would write after its time is over, under a shell and a child of its own: it is ended, so a later edit stays
   writeFileSync(join(slow, "late.mjs"), 'import { spawnSync } from "node:child_process"; import { writeFileSync } from "node:fs"\nif (process.argv[3]) setTimeout(() => writeFileSync(process.argv[2], "late"), 2500)\nelse spawnSync(process.execPath, [process.argv[1], process.argv[2], "child"])')
-  writeFileSync(join(slow, ".claude", "sdlc.json"), JSON.stringify({ check: [{ glob: "*.ts", fix: "true; node late.mjs {file}; true", run: "true", timeout: 1 }] }))
-  writeFileSync(join(slow, "a.ts"), "first")
-  check(edit(slow, "a.ts"))
-  writeFileSync(join(slow, "a.ts"), "second")
+  // the shape of an npm or pnpm shim: on Windows its exec leaves the tool without a parent
+  writeFileSync(join(slow, "shim"), '#!/bin/sh\nexec node late.mjs "$@"\n', { mode: 0o755 })
+  const forms = ["true; node late.mjs {file}; true", "./shim {file} && ./shim {file}", "./shim {file} >/dev/null 2>&1; true", "echo {file} | xargs node late.mjs"]
+  writeFileSync(join(slow, ".claude", "sdlc.json"), JSON.stringify({ check: forms.map((fix, i) => ({ glob: `${i}.ts`, fix, run: "true", timeout: 1 })) }))
+  for (const i of forms.keys()) {
+    writeFileSync(join(slow, `${i}.ts`), "first")
+    check(edit(slow, `${i}.ts`))
+    writeFileSync(join(slow, `${i}.ts`), "second")
+  }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
-  assert.equal(readFileSync(join(slow, "a.ts"), "utf8"), "second")
+  assert.deepEqual(forms.filter((_, i) => readFileSync(join(slow, `${i}.ts`), "utf8") !== "second"), [])
   // a test in fix mode is read-only, for the formatter too
   const fixing = repo({ check: [{ glob: "*.ts", fix: "printf new > {file}", run: "true" }], tests: ["*.test.ts"] })
   execFileSync("node", [SCRIPT, "fix", "on"], { cwd: fixing })
