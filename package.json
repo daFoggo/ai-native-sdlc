@@ -9,5 +9,5 @@
   "scripts": {
     "test": "node --import ./test-tmp.mjs --test hooks/*.test.mjs skills/*/scripts/*.test.mjs"
   },
-  "version": "0.15.0"
+  "version": "0.15.1"
 }

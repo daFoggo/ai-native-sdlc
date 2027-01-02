@@ -4,7 +4,7 @@
   the review.
 - **Several repos.** One `<base>` and one review package per repo, all in one review round.
 - **A new request while a change is open.** It is a new change with its own lane and rounds: write it down, finish this one first,
-  and say so in one line, unless the user wants it in here. Ask for the commit of the first change, or the new review reads it again.
+  and say so in one line, unless the user wants it in here. A change that is pushed with its review closed is finished enough: do not wait for its CI. Ask for the commit of the first change, or the new review reads it again.
   A fix for a finding, or for what its review missed, is never a new request and never restarts the count.
 - **The owner sets fewer rounds.** R1 still runs. Name the Must and Should items whose recheck was cut.
 - **A ticket, an incident, a failed CI run.** The spec's `Source:` line names it with the evidence, and each artifact's `Record:` line its ID. The report

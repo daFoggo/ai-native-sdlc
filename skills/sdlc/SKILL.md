@@ -96,6 +96,7 @@ before the next one starts. Update the plan in the same commit when the build de
    and `Counts:`, one line per fixed finding, each ruling, what is open and the proof table, not the reviewer's prose; update it after every round.
 4. **R2, scoped**, when the pass fixed a Must, a Should or a `FAIL`: `review-package.mjs <base> --since <Snapshot of R1>`, `mode: scoped`, that package
    and the open findings only. Rerun the verifier on the failed IDs beside it. **Minors alone never cost a round**: fix them, run verify, done.
+   Pre-existing faults go to the debt file or become their own change; they cost no round either.
 5. Still a Must or Should open: one more pass and **R3**, scoped, since the snapshot of R2, the last. What is open after that goes to the user with your rulings,
    unless `last-round` is delegated; more rounds do not converge, the fault is in the spec or the plan.
 
@@ -106,7 +107,9 @@ A reply with no `Counts:` line is no review, however good it reads: send it once
 - Verify passed on the final tree: read its result, do not assume it. With `verifyFast` in sdlc.json, Stop runs only the quick one: run
   `verify` yourself. A check that was pending, skipped or timed out is named with its reason, never called a pass.
 - Before the first push, run each `verifyFull` command in sdlc.json whose `glob` matches a file of this change. One that did not run is a NOT RUN row in `## Proof`
-  with its reason. A failure is a Must: fix it, with a scoped round if one is left.
+  with its reason. A failure is a Must: fix it, with a scoped round if one is left. Push the commit that was checked, not a later one with more code in it.
+- While CI runs, begin the next change, if one was asked for, on a new branch. When CI ends, go back: merge, or fix this one first. After a red run, find
+  the cause here before you push again: a second run in the hope that it passes hides a flaky test.
 - UI changes were opened in the running app; say what you exercised.
 - Report: the proof table first, with its pictures; what changed; the rounds used; each `Ruling:`; what is deferred, also added to the
   repo's debt file (`debt` in sdlc.json, else `docs/debt.md`) with each new `shortcut:`.

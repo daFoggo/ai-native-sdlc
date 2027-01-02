@@ -24,7 +24,7 @@ jobs:
             Review this pull request. Read REVIEW.md at the repo root first; it is the policy. If the PR adds or
             touches docs/sdlc/*/spec.md or plan.md, check the diff against them. Tag each finding Must, Should or
             Minor, give each a concrete input or situation that fails, and post them as review comments with a
-            summary that counts findings per severity.
+            summary that counts findings per severity. List faults that were there before this pull request apart, uncounted.
   respond:
     if: github.event_name != 'pull_request' && contains(github.event.comment.body, '@claude')
     runs-on: ubuntu-latest
