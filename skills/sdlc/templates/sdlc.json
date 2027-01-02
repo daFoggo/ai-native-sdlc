@@ -1,17 +1,25 @@
 {
   "verify": "<one command that exits non-zero on failure: lint, types, tests>",
   "verifyTimeout": 540,
+  "verifyFull": [
+    {
+      "glob": "<files a slow check is for, e.g. src/routes/**>",
+      "run": "<a check that verify leaves to CI, e.g. the browser tests>"
+    }
+  ],
   "check": [
     {
       "glob": "src/**/*.{ts,tsx}",
       "cwd": ".",
+      "fix": "<optional: the formatter that mends {file} first>",
       "run": "<fast per-file check, {file} is relative to cwd>"
     }
   ],
   "protect": [
     {
       "glob": "<vendored or generated path>/**",
-      "reason": "<why and the right way to change it>"
+      "reason": "<why and the right way to change it>",
+      "via": "<for a generated file: regex of the commands that write it>"
     }
   ],
   "denyBash": [
@@ -38,6 +46,7 @@
     "<auth, money, migrations>"
   ],
   "secrets": true,
+  "delegated": [],
   "artifacts": "docs/sdlc",
   "debt": "docs/debt.md",
   "upstreams": [

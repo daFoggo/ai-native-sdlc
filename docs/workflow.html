@@ -66,7 +66,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <div class="box" style="left:704px;top:144px;width:160px;height:80px"><b>Plan and build</b><span>new logic starts with a test that fails</span></div>
 <div class="box fresh" style="left:896px;top:272px;width:160px;height:80px"><b>Review the code</b><span>L or risky M: another agent also tries it</span></div>
 <div class="box" style="left:1088px;top:144px;width:160px;height:80px"><b>Fix, hand off</b><span>a serious fix is reviewed again</span><span class="only-narrow">Up to 3 review rounds in all.</span></div>
-<div class="box you" style="left:1088px;top:16px;width:160px;height:80px"><b>Look at the result</b><span>commit and push only when you ask</span></div>
+<div class="box you" style="left:1088px;top:16px;width:160px;height:80px"><b>Look at the result</b><span>commit and push when you ask, or as you handed over</span></div>
 </div>
 <div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box you"></i>You</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M</span></div>
 
@@ -76,8 +76,9 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <tr><th scope="row">Before the build, lane L and risky lane M</th><td>Approve the spec. The message says how the fresh reader understood it and where it differs from your request, so you can spot a misunderstanding; it also says if that read could not be done. If you said “just decide”, the agent does not wait, but the fresh reader still reads it.</td></tr>
 <tr><th scope="row">During the build</th><td>Decide if the approved spec turns out to be wrong. Allow what the repo lists for approval, and anything that cannot be undone.</td></tr>
 <tr><th scope="row">After the last review round</th><td>Decide what to do with problems that are still open. You are also told if a review could not be done.</td></tr>
-<tr><th scope="row">At the end</th><td>Look at the result, then say if you want it committed, pushed or merged. On lane L and risky lane M it opens with a proof table: what was tried and what came out.</td></tr>
+<tr><th scope="row">At the end</th><td>Look at the result, then say if you want it committed, pushed or merged. With <code>merge</code> handed over, the agent does that itself once the review is closed and CI is green. On lane L and risky lane M it opens with a proof table: what was tried and what came out.</td></tr>
 </tbody></table>
+<p style="margin-top:1.25rem">You can hand over three of these for good, in <code>delegated</code> in <code>sdlc.json</code>: <code>spec</code>, approving the spec once the fresh reader has read it; <code>merge</code>; and <code>last-round</code>, one more recheck of a serious fix made after round 3.</p>
 
 <h2>Which work takes which steps</h2><p>Size picks the lane; risk adds the approval. The agent says its choice and why, and you can change it. If the work grows, it moves up a lane.</p>
 <table><thead><tr><th scope="col">Lane</th><th scope="col">When</th><th scope="col">Spec</th><th scope="col">Fresh reader</th><th scope="col">Your approval</th><th scope="col">Plan</th><th scope="col">Review</th><th scope="col">Trial run</th></tr></thead><tbody>
@@ -103,7 +104,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <div class="box" style="left:432px;top:132px;width:160px;height:80px"><b>Fix in one pass</b><span>everything found, small points too</span></div>
 <div class="box fresh" style="left:640px;top:132px;width:176px;height:80px"><b>Recheck the fix</b><span>round 2, then round 3 if needed</span></div>
 <div class="box diamond" style="left:888px;top:140px;width:96px;height:64px"><b>Serious ones left?</b><span class="only-narrow">Yes: back to “Fix in one pass”. Yes, after round 3: you decide. No: hand off.</span></div>
-<div class="box wait end" style="left:856px;top:280px;width:160px;height:72px"><b>You decide</b><span>there is no round 4</span></div>
+<div class="box wait end" style="left:856px;top:280px;width:160px;height:72px"><b>You decide</b><span>unless you handed over one more round</span></div>
 <div class="box end" style="left:1088px;top:132px;width:160px;height:80px"><b>Hand off</b><span>with the result and what was not fixed</span></div>
 </div>
 <div class="legend"><span><i class="box"></i>Main agent</span><span><i class="box fresh"></i>Fresh agent</span><span><i class="box wait"></i>Waits for you</span><span class="line"><i class="dash"></i>Only lane L and risky lane M, if it can run</span></div>
@@ -112,6 +113,9 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <tr><th scope="row">A round finds only small points</th><td>They are fixed without another round.</td></tr>
 <tr><th scope="row">Nobody can use the change yet</th><td>Tests, tooling, CI, a refactor: no trial run. The proof table says so in one row.</td></tr>
 <tr><th scope="row">The repo names a design reference</th><td>While building, the agent puts full-page pictures of each screen beside the reference, and fixes each difference or writes down why it stays. The reviewer gets the pictures.</td></tr>
+<tr><th scope="row">The change touches a screen</th><td>The agent that tries it looks at the whole page at five widths, with large text, and in states such as loading, empty and failed.</td></tr>
+<tr><th scope="row">The repo lists slow checks</th><td>Those for the changed files run after the review, before the first push. A failure is a serious point.</td></tr>
+<tr><th scope="row">A release comes next</th><td>Two fresh agents audit the whole repo once, one for quality and one for security.</td></tr>
 <tr><th scope="row">The agent disagrees with a finding</th><td>It may reject it, with a reason the reviewer could have checked, and tells you at the end. If the reason is only in your conversation, you decide.</td></tr>
 <tr><th scope="row">The reviewer’s reply has no totals line</th><td>That review did not happen. It is sent once more, not counted as a round. If that fails too, the agent stops and tells you.</td></tr>
 <tr><th scope="row">You ask for something new meanwhile</th><td>It becomes its own change with its own rounds, after this one, unless you want it in here.</td></tr>
@@ -120,13 +124,13 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 
 <h2>What runs by itself</h2><p>A <em>hook</em> is a script that Claude Code runs by itself; the agent does not choose when. Hooks run in every lane, S too. On other hosts some are missing: see the <a href="../README.md">README</a>, which also explains the settings.</p>
 <table><thead><tr><th scope="col">Moment</th><th scope="col">What the hook does</th><th scope="col">Does it hold the agent?</th></tr></thead><tbody>
-<tr><th scope="row">Session start</th><td>Names the process, reports broken settings, recalls mistakes made twice that nothing stops yet</td><td data-h="Holds">no</td></tr>
+<tr><th scope="row">Session start</th><td>Names the process, names what you handed over, reports broken settings, deletes its own old temp files</td><td data-h="Holds">no</td></tr>
 <tr><th scope="row">Your message</th><td>Adds the text of up to 3 matching skills</td><td data-h="Holds">no</td></tr>
 <tr><th scope="row">Before an edit or command</th><td>Refuses an edit that holds a secret, changes a protected file or, during a bug fix, changes a test. Refuses banned commands.</td><td data-h="Holds">every time</td></tr>
 <tr><th scope="row">Before an edit or command</th><td>Asks you, when the repo lists it for approval</td><td data-h="Holds">until you answer; not asked when permission prompts are bypassed</td></tr>
 <tr><th scope="row">Before an edit</th><td>Shows the skills and rules for that file, if the agent has not seen them</td><td data-h="Holds">once; the retry passes</td></tr>
 <tr><th scope="row">Before a review</th><td>Picks the reviewer’s model: Opus, or Sonnet for a recheck of 1 to 60 changed code lines with no risky file. The repo can set both.</td><td data-h="Holds">no</td></tr>
-<tr><th scope="row">After an edit, command or subagent</th><td>Runs the repo’s quick checks on the changed files and looks for secrets. Files that git brought in by a merge or a cherry-pick are left out.</td><td data-h="Holds">no; it hands the errors to the agent</td></tr>
+<tr><th scope="row">After an edit, command or subagent</th><td>Runs the repo’s formatter, if set, and quick checks on the changed files, and looks for secrets. Files that git brought in by a merge or a cherry-pick are left out.</td><td data-h="Holds">no; it hands the errors to the agent</td></tr>
 <tr><th scope="row">Agent tries to stop</th><td>Runs the repo’s <code>verify</code> command, if this session changed more than docs. If the repo sets <code>verifyFast</code>, only that quick one runs here, and the agent must run the full one itself before handing off.</td><td data-h="Holds">when it fails, up to 3 times per message from you; then it only warns</td></tr>
 </tbody></table>
 <p style="margin-top:2rem">When the agent tries to stop, the hook also looks for two faults in this session’s own work. Each holds the agent once, then lets it go.</p>
@@ -134,7 +138,7 @@ svg text{fill:var(--soft);font:500 11px ui-monospace,Consolas,monospace;letter-s
 <tr><th scope="row">A reviewer’s reply with no totals line</th><td>The same review once more</td><td data-h="How often">once per reply</td></tr>
 <tr><th scope="row">A PASS in a proof table with nothing to show for it</th><td>What was run and what came out, or a picture</td><td data-h="How often">once per table</td></tr>
 </tbody></table>
-<p style="margin-top:1.25rem">A new spec that nobody else has read holds nothing: you see one line that says so. Mistakes go into <code>lessons.md</code>, and the next session start names the ones made twice that nothing stops yet. If the cause lies in a repo yours is built from, one listed under <code>upstreams</code> or this plugin, a subagent fixes it in that repo’s own clone, on a new branch. Pushing it is your decision; the report lists the branches that wait. With no clone, or no right to write there, you only get the report.</p>
+<p style="margin-top:1.25rem">A new spec that nobody else has read holds nothing: you see one line that says so. Mistakes go into <code>lessons.md</code>, which the agent searches for the files it is about to change. If the cause lies in a repo yours is built from, one listed under <code>upstreams</code> or this plugin, a subagent fixes it in that repo’s own clone, on a new branch, after the change at hand. Pushing it is your decision, unless that repo hands it over; the report lists the branches that wait. With no clone, or no right to write there, you only get the report.</p>
 
 <h2>Which skills are used</h2><p>A <em>skill</em> is a set of instructions the agent loads. You type no command for the ones below. When a stage skill is not installed, the agent does that stage itself and says so.</p>
 <table><thead><tr><th scope="col">How it gets in</th><th scope="col">Skill</th><th scope="col">When</th></tr></thead><tbody>

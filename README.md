@@ -18,7 +18,7 @@ follow, from request to handoff, and checks what they do along the way:
   while building, and the reviewer sees them.
 - **Mistakes are remembered.** They are recorded in the repo, and one that comes back gets a type, a lint rule or a test
   to stop it. When the cause is in your starter kit or in this plugin, and you have a clone you can write to, a subagent
-  fixes it there on a new branch and leaves the push to you.
+  fixes it there on a new branch, after the change at hand, and leaves the push to you.
 
 It runs in Claude Code, Codex, Antigravity and Gemini CLI. Claude Code has every feature; see
 [what differs on the other hosts](docs/REFERENCE.md#hosts). The process follows the
@@ -70,8 +70,10 @@ flowchart LR
 
 - New logic is never lane S, however short it is.
 - New logic in a path you list as risky (auth, money, migrations) needs a spec you approve, even in lane M.
-- What is still open after round three goes to you. There is no round four.
+- What is still open after round three goes to you, unless you handed over one more round (`last-round`, below).
 - The agent commits, pushes and merges only when you ask.
+- You can hand over three of these decisions for good: `"delegated": ["spec", "merge", "last-round"]` in `sdlc.json`. See [what each allows](docs/REFERENCE.md#what-you-can-hand-over).
+- Before a release, two fresh agents audit the whole repo once, for what no single change shows.
 
 For the full picture, open [docs/workflow.html](docs/workflow.html) in a browser. The rules the agent follows are in
 [skills/sdlc/SKILL.md](skills/sdlc/SKILL.md).
@@ -106,7 +108,8 @@ Hooks can also make the agent read a skill before it edits the files that skill 
 main thing the plugin does: it matches installed skills to your stack and runs no checks.
 
 **The limits.** The hooks guide an agent; they are not a sandbox. A shell command that writes to a protected path is
-reported after it ran, not stopped. Commands run through Claude Code's PowerShell tool are not checked at all. A syntax
+reported after it ran, not stopped. Commands in Claude Code's PowerShell tool are read like Bash commands, but one that is
+[hidden in a string or a variable](docs/REFERENCE.md#powershell) is not seen. A syntax
 error in `sdlc.json` turns its rules off until you fix it; the hooks report the error. An agent that stops again without changing anything is let through, and so is one
 whose tests time out, with a warning. Keep the same checks in CI.
 
@@ -122,6 +125,8 @@ line for you, or fill in this one:
 Items: (1) ... (2) ... (3) ...
 I am away and will not answer. Decide everything yourself, including approving the specs. Treat each item as its own change and commit it when its review is closed. If one gets stuck, write down why and go on to the next. Do not push. End with a report of what was done, what you decided for me and what is blocked.
 ```
+
+With `spec` and `merge` under `delegated` in `sdlc.json` you can leave out the words about approving, and the agent merges what CI passes.
 
 Leave out work that `approve` covers: the agent would wait for you, or, with permission prompts bypassed, go ahead
 without asking. This has been tried on three small items, not on a run of many hours.

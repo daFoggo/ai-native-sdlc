@@ -64,7 +64,7 @@ const rootsFor = (dir) => (findRoot(dir) ? [findRoot(dir)] : verifyRoots(dir))
 
 /** The folder a shell word names: unquoted, `~` expanded, and Git Bash's `/d/x` as `d:/x` on Windows. */
 function shellDir(cwd, word) {
-  const dir = word.replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, homedir())
+  const dir = word.replace(/^["']|["']$/g, "").replace(/^~(?=[\\/]|$)/, homedir())
   return resolve(cwd, process.platform === "win32" ? dir.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : dir)
 }
 
@@ -146,6 +146,10 @@ function run(cmd, cwd, config, timeoutMs) {
   return { ok: false, pending, out }
 }
 
+/** Runs a command that writes to files; true when its time was over and it was ended with all it had started. */
+const timedOut = (cmd, cwd, config, ms) =>
+  spawnSync(process.execPath, [join(import.meta.dirname, "timed.mjs"), cmd, String(ms)], { cwd, env: env(config), stdio: "ignore" }).status === 124
+
 const tail = (text, n = 30) => text.split("\n").slice(-n).join("\n")
 const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -164,7 +168,9 @@ function gitIgnored(root, abs) {
 
 // ---- input: one shape for every host ----------------------------------------------------------
 
-const SHELL_TOOLS = /^(Bash|run_shell_command|run_command|shell|exec_command)$/i
+const SHELL_TOOLS = /^(Bash|PowerShell|run_shell_command|run_command|shell|exec_command)$/i
+// PowerShell's words for `cd`, so that the code which follows a command into another folder reads one language.
+const PS_MOVE = /(?<![\w\\/.-])(?:(?:Set|Push|Pop)-Location|chdir|cd|sl|pushd|popd)(?![\w-])(?:\s+-(?:Literal)?Path\b:?)?/gi
 // File-writing tools: Claude, Codex (apply_patch), Gemini CLI, Antigravity. Reads are never guarded or checked.
 const EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|write_file|replace|write_to_file|replace_file_content|multi_replace_file_content|edit_file)$/i
 const PATH_KEYS = ["file_path", "notebook_path", "path", "Path", "filePath", "absolute_path", "TargetFile", "targetFile"]
@@ -184,12 +190,16 @@ export function normalize(input) {
   const tool = input.tool_name ?? input.toolCall?.name ?? ""
   const cwd = input.cwd ?? input.workspacePaths?.[0] ?? process.cwd()
   const shell = SHELL_TOOLS.test(tool)
+  const powershell = /^PowerShell$/i.test(tool)
+  const command = shell ? String(ti.command ?? ti.CommandLine ?? ti.commandLine ?? "") : ""
   return {
     tool,
     ti,
     cwd,
     shell,
-    command: shell ? String(ti.command ?? ti.CommandLine ?? ti.commandLine ?? "") : "",
+    command,
+    runs: runnable(command, powershell), // what of it a shell runs
+    moves: powershell ? command.replace(PS_MOVE, "cd ") : command, // the same command, its folder changes written as `cd`
     files: EDIT_TOOLS.test(tool) ? editedFiles(ti, cwd) : [],
     session: input.session_id ?? input.sessionId ?? input.conversationId ?? "nosession",
     agent: input.agent_id ?? "main", // Claude sets agent_id inside a subagent, whose context is its own
@@ -334,7 +344,12 @@ function guardDispatch(e) {
 
 /** The command as the shell will run it: quoted text and heredoc bodies blanked, so a grep or commit message that only
  *  mentions a banned command passes. Text a shell runs (`sh -c`, `bash -c`, `eval`, `ssh host`, `bash <<EOF`) is kept. */
-export function runnable(command) {
+export function runnable(command, powershell = false) {
+  // PowerShell escapes with a backtick or by doubling the quote; a backslash is an ordinary character there.
+  if (powershell) {
+    const RUNS = /(?:(?<![\w.-])(?:(?:ba|z|da)?sh(?:\.exe)?\s(?:[^;|&\n]*\s)?-[a-z]*c[a-z]{0,2}|(?:powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-c(?:o|om|omm|omma|omman|ommand|ommandWithArgs|wa)?[\s:(]*|cmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|(?:iex|Invoke-Expression)(?:\s+-c[a-z]*)?[\s:(]*|ssh(?:\s+-\S+)*\s+\S+)|(?:^|[\n;|&({=])[ \t]*(?:\S*[\\/])?powershell(?:\.exe)?[ \t]+(?:-?\w+[ \t]+)*)\s*$/i
+    return command.replace(/`[\s\S]|@'\r?\n[\s\S]*?\n'@|@"\r?\n[\s\S]*?\n"@|'(?:[^']|'')*'|"(?:`[\s\S]|""|[^"`])*"|<#[\s\S]*?#>|(?<=^|[\s;(){}|&])#[^\n]*/g, (q, at, s) => (q[0] === "`" ? q : /^<?#/.test(q) ? " " : RUNS.test(s.slice(Math.max(0, at - 300), at)) ? ` ${q.replace(/^@?['"]|['"]@?$/g, "")} ` : "''"))
+  }
   const RUNS = /(?:\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*|\beval|\bssh(?:\s+-\S+)*\s+\S+)\s*$/
   let out = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n([\s\S]*?)\n\s*\2(?=\s|$)/g, (all, _q, tag, rest, body, at, s) =>
     /\b(?:ba|z|da)?sh\s*$/.test(s.slice(0, at)) ? all : `<<${tag}${rest}\n${tag}`)
@@ -365,9 +380,9 @@ export function guard(input, opts) {
   if (e.tool === "Skill" || e.tool === "Agent" || e.tool === "Task") return guardDispatch(e)
   if (e.shell) {
     // From a multi-repo parent folder the command may `cd` into any child repo: apply all of theirs.
-    const entries = shellRoots(e.cwd, e.command).map((root) => ({ root, config: loadConfig(root) }))
-    const runCmd = runnable(e.command)
-    const ban = banRoots(e.cwd, e.command).flatMap((root) => loadConfig(root).denyBash ?? []).find((b) => new RegExp(b.pattern).test(runCmd))
+    const entries = shellRoots(e.cwd, e.moves).map((root) => ({ root, config: loadConfig(root) }))
+    const runCmd = e.runs
+    const ban = banRoots(e.cwd, e.moves).flatMap((root) => loadConfig(root).denyBash ?? []).find((b) => new RegExp(b.pattern).test(runCmd))
     if (ban) return { decision: "deny", kind: "denyBash", reason: `Blocked by sdlc.json: ${ban.reason}` }
     for (const { root, config } of entries) {
       const gate = (config.approve ?? []).find((a) => a.pattern && new RegExp(a.pattern).test(runCmd))
@@ -914,46 +929,6 @@ function subagentResults(file, session, repo) {
   return reviews
 }
 
-// ---- lessons: session start names the mistakes that came back and have no guard ---------------------------------
-
-const lessonsFile = (root, c) => join(resolve(root, c.artifacts ?? "docs/sdlc"), "lessons.md")
-
-const PLUGIN_REPO = "daFoggo/ai-native-sdlc"
-const isUpstream = (u) => typeof u?.repo === "string" && Boolean(u.repo.trim()) && (u.path === undefined || (typeof u.path === "string" && Boolean(u.path.trim())))
-
-// "owner/name" in lower case, from that form, a URL or git@host:owner/name.git: one repo is one upstream however it is written.
-const repoSlug = (repo) => repo.trim().toLowerCase().replace(/\/+$/, "").replace(/\.git$/, "").split(/[/:]/).slice(-2).join("/")
-
-/** The repos this one is built from, as slugs: `upstreams` in sdlc.json, and this plugin, except in its own repo. */
-const upstreams = (root, c) => unique([...(Array.isArray(c.upstreams) ? c.upstreams : []).filter(isUpstream).map((u) => u.repo),
-  ...(existsSync(join(root, "hooks", "sdlc.mjs")) ? [] : [PLUGIN_REPO])].map(repoSlug))
-
-/** Mistake classes in the ledger met twice or more whose newest line names no guard that exists: [{ slug, count }].
- *  A line is: - 2026-12-25 `slug` what happened (file) | guard: path, <upstream>@<branch or commit>, or none. The newest decides, so a class that comes back after its guard is open again. */
-export function repeatedLessons(root, c) {
-  let text
-  try {
-    text = readFileSync(lessonsFile(root, c), "utf8")
-  } catch {
-    return [] // nothing learned here yet
-  }
-  // shortcut: the branch is not looked up (no clone here, or deleted once merged), check it if agents name ones that never existed
-  const names = upstreams(root, c).flatMap((slug) => [`${slug}@`, `${basename(slug)}@`])
-  const upstream = (guard) => names.some((n) => guard.toLowerCase().startsWith(n) && guard.length > n.length)
-  const bySlug = new Map()
-  for (const m of text.matchAll(/^- (\d{4}-\d\d-\d\d) `([\w-]+)`(.*)$/gm)) {
-    const [, date, slug, rest] = m
-    const x = bySlug.get(slug) ?? { slug, count: 0, date: "" }
-    x.count++
-    if (date >= x.date) {
-      const guard = rest.match(/\|\s*guard:\s*`?([^\s`]+)/)?.[1].replace(/(:\d+)+$/, "")
-      Object.assign(x, { date, guarded: Boolean(guard && guard !== "none" && (upstream(guard) || existsSync(join(root, guard)))) })
-    }
-    bySlug.set(slug, x)
-  }
-  return [...bySlug.values()].filter((x) => x.count > 1 && !x.guarded).map(({ slug, count }) => ({ slug, count }))
-}
-
 // ---- spec and proof: only files this session wrote ---------------------------------------------------------------
 
 const recordsFile = (session) => join(tmpdir(), `sdlc-specs-${hashed(session)}`)
@@ -1139,8 +1114,30 @@ function seenOnce(session, key) {
 /** A file with conflict markers in it is not code yet: the project's check would only repeat that. */
 const inConflict = (abs) => statSync(abs).isFile() && /^<{7} [\s\S]*^>{7} /m.test(readFileSync(abs, "utf8"))
 
+/** One `check` entry on the files it matches: `fix` on the ones it may write to, then `run`. {pending} or {failed}, or neither. */
+function runCheck(c, files, root, config, { deadline, session, keep = [] }) {
+  const cwd = join(root, c.cwd ?? ".")
+  const fill = (cmd, list) => cmd.replace(/\{files?\}/g, () => list.map((f) => quote(posixRelative(cwd, f))).join(" "))
+  const timeout = () => Math.min((c.timeout ?? 15) * 1000, deadline - Date.now())
+  const t0 = Date.now()
+  if (typeof c.fix === "string" && c.fix.trim() && timeout() >= Math.min(1000, (c.timeout ?? 15) * 1000)) {
+    const closed = [...(config.protect ?? []).map((p) => p.glob), ...(existsSync(fixFlag(root)) ? [config.tests ?? []] : [])].flat()
+    const before = new Map(files.filter((f) => !keep.includes(f) && !matches(posixRelative(root, f), closed)).map((f) => [f, readFileSync(f)]))
+    // What it could not mend, `run` reports. Killed in the middle of a write, it may leave half a file.
+    if (before.size && timedOut(fill(c.fix, [...before.keys()]), cwd, config, timeout()))
+      for (const [f, text] of before) if (!existsSync(f) || !readFileSync(f).equals(text)) writeFileSync(f, text)
+  }
+  const command = fill(c.run, files)
+  const r = timeout() > 0 ? run(command, cwd, config, timeout()) : { pending: "edit check budget exhausted" }
+  trace({ ev: "check", ms: Date.now() - t0, result: r.pending ? "pending" : r.ok ? "ok" : "fail", session, repo: repoOf(root) })
+  if (r.pending) return { pending: `$ ${command} (in ${cwd}): ${r.pending}${r.out ? "\n" + tail(r.out) : ""}` }
+  return r.ok ? {} : { failed: `$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}` }
+}
+const pendingText = (names, list) => `Project check pending on ${names}. Continue independent work and run the pending check before handing off:\n${list.join("\n\n")}`
+const failedText = (names, list) => `Project check failed on ${names}. Fix it before moving on:\n${list.join("\n\n")}`
+
 /** Checks one existing file. `rules`: also return the rule cards it needs that this session has not seen. */
-export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS, head } = {}) {
+export function checkFile(abs, { rules = false, session = "nosession", agent = "main", deadline = Date.now() + CHECK_BUDGET_MS, head, keep } = {}) {
   if (!existsSync(abs)) return null
   const root = findRoot(dirname(abs))
   if (!root) return null
@@ -1155,28 +1152,21 @@ export function checkFile(abs, { rules = false, session = "nosession", agent = "
   }
   const failures = []
   const pending = []
-  const t0 = Date.now()
-  let ran = 0
   for (const c of inConflict(abs) ? [] : config.check ?? []) {
     if (!matches(rel, c.glob) || c.run.includes("{files}")) continue // {files}: batchChecks
-    ran++
-    const cwd = join(root, c.cwd ?? ".")
-    const command = c.run.replaceAll("{file}", quote(posixRelative(cwd, abs)))
-    const timeout = Math.min((c.timeout ?? 15) * 1000, deadline - Date.now())
-    const r = timeout > 0 ? run(command, cwd, config, timeout) : { pending: "edit check budget exhausted" }
-    if (r.pending) pending.push(`$ ${command} (in ${cwd}): ${r.pending}${r.out ? "\n" + tail(r.out) : ""}`)
-    else if (!r.ok) failures.push(`$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}`)
+    const r = runCheck(c, [abs], root, config, { deadline, session, keep })
+    if (r.pending) pending.push(r.pending)
+    if (r.failed) failures.push(r.failed)
   }
-  if (ran) trace({ ev: "check", ms: Date.now() - t0, result: failures.length ? "fail" : pending.length ? "pending" : "ok", session, repo: repoOf(root) })
-  if (pending.length) out.push(`Project check pending on ${rel}. Continue independent work and run the pending check before handing off:\n${pending.join("\n\n")}`)
+  if (pending.length) out.push(pendingText(rel, pending))
   const secret = config.secrets !== false && !gitIgnored(root, abs) && findSecret(readFileSync(abs, "utf8"))
   if (secret) failures.push(`${rel} contains ${secret}. Remove it and read it from the environment instead.`)
-  if (failures.length) out.push(`Project check failed on ${rel}. Fix it before moving on:\n${failures.join("\n\n")}`)
+  if (failures.length) out.push(failedText(rel, failures))
   return out.length ? out.join("\n\n") : null
 }
 
 /** Checks written with `{files}` instead of `{file}`: one process for all the files one tool call changed. */
-function batchChecks(files, { session, deadline }) {
+function batchChecks(files, { session, deadline, keep }) {
   const out = []
   for (const root of new Set(files.filter(existsSync).map((f) => findRoot(dirname(f))).filter(Boolean))) {
     const config = loadConfig(root)
@@ -1184,15 +1174,10 @@ function batchChecks(files, { session, deadline }) {
       if (!c.run.includes("{files}")) continue
       const mine = files.filter((f) => existsSync(f) && findRoot(dirname(f)) === root && matches(posixRelative(root, f), c.glob) && !inConflict(f))
       if (!mine.length) continue
-      const cwd = join(root, c.cwd ?? ".")
       const names = mine.map((f) => posixRelative(root, f)).join(", ")
-      const command = c.run.replaceAll("{files}", mine.map((f) => quote(posixRelative(cwd, f))).join(" "))
-      const t0 = Date.now()
-      const timeout = Math.min((c.timeout ?? 15) * 1000, deadline - t0)
-      const r = timeout > 0 ? run(command, cwd, config, timeout) : { pending: "edit check budget exhausted" }
-      trace({ ev: "check", ms: Date.now() - t0, result: r.pending ? "pending" : r.ok ? "ok" : "fail", session, repo: repoOf(root) })
-      if (r.pending) out.push(`Project check pending on ${names}. Continue independent work and run the pending check before handing off:\n$ ${command} (in ${cwd}): ${r.pending}${r.out ? "\n" + tail(r.out) : ""}`)
-      else if (!r.ok) out.push(`Project check failed on ${names}. Fix it before moving on:\n$ ${c.run} (in ${c.cwd ?? "."})\n${tail(r.out)}`)
+      const r = runCheck(c, mine, root, config, { deadline, session, keep })
+      if (r.pending) out.push(pendingText(names, [r.pending]))
+      if (r.failed) out.push(failedText(names, [r.failed]))
     }
   }
   return out
@@ -1219,7 +1204,7 @@ const sha = (abs) => createHash("sha1").update(readFileSync(abs)).digest("hex")
 
 export function markBash(input) {
   const e = normalize(input)
-  const roots = shellRoots(e.cwd, e.command)
+  const roots = shellRoots(e.cwd, e.moves)
   if (!roots.length) return
   // Content of protected and test files already dirty: a command that only rewrites them unchanged (a check script
   // that saves in place) bumps their mtime, and must not be reported as changing them.
@@ -1273,7 +1258,7 @@ export function bashCheck(input, mark, { rules = false } = {}) {
   const msgs = []
   const changedFiles = []
   const deadline = Date.now() + CHECK_BUDGET_MS
-  for (const root of shellRoots(e.cwd, e.command)) {
+  for (const root of shellRoots(e.cwd, e.moves)) {
     let changed
     try {
       changed = changedSince(root, mark.since - 1000) // mtime granularity on some filesystems is 1 s
@@ -1281,7 +1266,7 @@ export function bashCheck(input, mark, { rules = false } = {}) {
       continue // not a git repo
     }
     // A merge, cherry-pick, checkout or rebase writes files too, and those are nobody's edit here.
-    const cmd = runnable(e.command)
+    const cmd = e.runs
     const byGit = new Set(GIT_BRINGS.test(cmd) ? [...changed.unmerged.filter((f) => existsSync(f) && inConflict(f)), ...(GIT_STAGES.test(cmd) ? [] : changed.staged)] : [])
     // A command that also committed leaves a clean tree: take what its own commits changed. Only commits on top of the old
     // HEAD, made since the command started, that the reflog calls `commit`: not a merge, a cherry-pick or others' work.
@@ -1319,11 +1304,13 @@ export function bashCheck(input, mark, { rules = false } = {}) {
         msgs.push(`Fix mode: this command changed tests (${tests.join(", ")}). ${UNDO} Then fix the code instead, or ask the user if a test is wrong.`)
     }
     if (written.length > MAX_BASH_FILES) continue // linting this many is verify's job
+    // `fix` would leave a commit or the index with a text that is no longer the file's.
+    const keep = [...changed.staged, ...committed]
     for (const f of written) {
-      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline, head: before })
+      const m = checkFile(f, { rules, session: e.session, agent: e.agent, deadline, head: before, keep })
       if (m) msgs.push(m)
     }
-    msgs.push(...batchChecks(written, { session: e.session, deadline }))
+    msgs.push(...batchChecks(written, { session: e.session, deadline, keep }))
   }
   const advice = skillAdvice(changedFiles, e)
   if (advice) msgs.push(advice)
@@ -1475,7 +1462,13 @@ export function verify(input, stateFile = stateFileFor(normalize(input).session)
 
 // Every key some part of the plugin reads (hooks, review package, the skills' text). `$`, `_` and `/` keys are comments.
 const CONFIG_KEYS = new Set(["verify", "verifyFast", "verifyTimeout", "verifyIgnore", "check", "protect", "denyBash", "approve", "tests", "riskyPaths",
-  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets", "routes", "upstreams"])
+  "providers", "models", "scopedReviewLines", "skills", "stacks", "artifacts", "debt", "pathPrepend", "secrets", "routes", "upstreams",
+  "delegated", "verifyFull"])
+
+const isUpstream = (u) => typeof u?.repo === "string" && Boolean(u.repo.trim()) && (u.path === undefined || (typeof u.path === "string" && Boolean(u.path.trim())))
+const DELEGABLE = ["spec", "merge", "last-round"]
+/** What the owner handed over to the agent: the known words of `delegated`, so a typo grants nothing. */
+const delegated = (c) => DELEGABLE.filter((x) => Array.isArray(c.delegated) && c.delegated.includes(x))
 
 /** Config that loads but can never do what it says: checked once per session at start, so a dead path or a typo
  *  shows up before the agent trips on it. Silent (no tokens) when the config is healthy. */
@@ -1498,6 +1491,12 @@ export function configProblems(root, c, home = homedir()) {
     out.push("skills: must be a list of { glob: string or list of strings, skill: string }; the malformed entries are ignored")
   if (c.upstreams !== undefined && !(Array.isArray(c.upstreams) && c.upstreams.every(isUpstream)))
     out.push("upstreams: must be a list of { repo: string, path?: string }; the malformed entries are ignored")
+  if (c.delegated !== undefined && !(Array.isArray(c.delegated) && c.delegated.every((x) => DELEGABLE.includes(x))))
+    out.push(`delegated: must be a list of ${DELEGABLE.join(", ")}; anything else grants nothing`)
+  if (c.verifyFull !== undefined && !(Array.isArray(c.verifyFull) && c.verifyFull.every((x) => isGlob(x?.glob) && typeof x.run === "string" && x.run.trim())))
+    out.push("verifyFull: must be a list of { glob: string or list of strings, run: string }")
+  if (Array.isArray(c.check) && c.check.some((x) => x?.fix !== undefined && (typeof x.fix !== "string" || !x.fix.trim())))
+    out.push("check: fix must be a command; it is ignored")
   if ((c.approve ?? []).some((a) => a?.preview !== undefined && (typeof a.preview !== "string" || !a.preview.trim())))
     out.push("approve: preview must be a non-empty string")
   const off = skillsOff(root, home)
@@ -1528,7 +1527,7 @@ function driftProblems(root, c) {
     return out // not a git repo: nothing to match globs against
   }
   const list = (x) => (Array.isArray(x) ? x : [])
-  const globs = unique([...skillMap(c), ...list(c.check), ...list(c.protect)].flatMap((x) => x?.glob ?? []).concat(c.riskyPaths ?? []))
+  const globs = unique([...skillMap(c), ...list(c.check), ...list(c.protect), ...list(c.verifyFull)].flatMap((x) => x?.glob ?? []).concat(c.riskyPaths ?? []))
   // `dir/**` over a folder that exists is live even when all it holds is ignored or dot files (built jars, a .gitkeep)
   const folder = (g) => g.endsWith("/**") && existsSync(join(root, g.slice(0, -3)))
   const dead = globs.filter((g) => typeof g === "string" && !files.some((file) => matchesGlob(file, g)) && !folder(g) && !gitIgnored(root, join(root, g)))
@@ -1538,9 +1537,24 @@ function driftProblems(root, c) {
 
 /** The first program of each configured command that the hooks' shell cannot find. Looked up, never run. */
 function missingPrograms(root, c) {
-  const cmds = [c.verify, c.verifyFast, ...(Array.isArray(c.check) ? c.check.map((k) => k?.run) : [])]
+  const cmds = [c.verify, c.verifyFast, ...[c.check, c.verifyFull].flatMap((x) => (Array.isArray(x) ? x : [])).flatMap((k) => [k?.fix, k?.run])]
   const names = cmds.map((x) => typeof x === "string" ? x.trim().replace(/^(\w+=\S*\s+)+/, "").split(/[\s;&|]/)[0] : "")
   return unique(names).filter((x) => /^[\w./-]+$/.test(x) && !run(`command -v ${x}`, root, c, 10_000).ok).map((x) => `program not found: ${x}`)
+}
+
+// Sentences of an instruction file that say who approves a spec, who merges, or what follows the last review.
+const DELEGABLE_PROSE = /\b(approv|delegat)\w*[^.]*\bspecs?\b|\bspecs?\b(?:[^.]|\.\w)*\bapprov|\bmerges?\b[^.]*\b(review|CI)\b|\b(owner|user|I|me)\b[^.]*\bmerg(e|es|ing)\b|\bafter the (third|last) (review|round)\b/i
+
+/** What could be better but is no fault, so only `doctor` says it. */
+function hints(root, c) {
+  const out = (Array.isArray(c.protect) ? c.protect : []).filter((p) => !p?.via && /\bgenerated\b|\.gen\./i.test(`${p?.reason} ${p?.glob}`))
+    .map((p) => `protect: ${p.glob} is generated but has no via, so each run of its own generator is reported`)
+  for (const f of ["CLAUDE.md", "AGENTS.md"]) {
+    if (!existsSync(join(root, f))) continue
+    const at = readFileSync(join(root, f), "utf8").split("\n").flatMap((l, i) => (DELEGABLE_PROSE.test(l) ? [i + 1] : []))
+    if (at.length) out.push(`${f} lines ${at.join(", ")} seem to say who approves or merges: \`delegated\` in sdlc.json can hold that, in one place`)
+  }
+  return out
 }
 
 /** `sdlc.mjs doctor`: every repo the plugin has seen, plus the one here. Reports only. */
@@ -1555,7 +1569,7 @@ export function doctor(cwd = process.cwd()) {
     try {
       const c = loadConfig(r)
       const node = run("node --version", r, c, 10_000).ok ? [] : ["node does not start in this folder (version manager range?): every sdlc hook is silently off here"]
-      const p = [...node, ...configProblems(r, c), ...driftProblems(r, c), ...missingPrograms(r, c)]
+      const p = [...node, ...configProblems(r, c), ...driftProblems(r, c), ...missingPrograms(r, c), ...hints(r, c)]
       return p.length ? `${basename(r)} (${r}):\n${p.map((x) => `  - ${x}`).join("\n")}` : `${basename(r)}: ok`
     } catch (e) {
       return `${basename(r)} (${r}): sdlc.json unreadable: ${e.message}`
@@ -1565,6 +1579,7 @@ export function doctor(cwd = process.cwd()) {
 
 export function start(input, stateFile = stateFileFor(normalize(input).session)) {
   if (input.source === "compact" || input.source === "clear") newEpoch(input)
+  sweepTemp()
   const base = projectDir(input)
   const roots = rootsFor(base)
   trace({ ev: "start", v: pluginVersion(), session: normalize(input).session, repo: repoOf(base) })
@@ -1590,7 +1605,7 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
   // The paths are said up front: agents fall back to the skill's defaults when the repo set its own.
   const problems = []
   const drift = []
-  const repeats = []
+  const handed = []
   const version = pluginVersion()
   const store = loadState()
   const checked = store.checked && typeof store.checked === "object" ? store.checked : {}
@@ -1607,8 +1622,8 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
       return `${name} (sdlc.json unreadable: fix it)` // one bad repo must not drop the pointer for all
     }
     if (p.length) problems.push(`${name}: ${p.join("; ")}`)
-    const again = repeatedLessons(r, c)
-    if (again.length) repeats.push(`${name}: ${again.slice(0, 5).map((x) => `${x.slug} (${x.count} times)`).join(", ")}`)
+    const given = delegated(c)
+    if (given.length) handed.push(`${name}: ${given.join(", ")}`)
     if (version && checked[repoKey(r)] !== version) {
       try {
         const d = driftProblems(r, c)
@@ -1628,14 +1643,33 @@ export function start(input, stateFile = stateFileFor(normalize(input).session))
     saveState({ ...now, checked: { ...(now.checked && typeof now.checked === "object" ? now.checked : {}), ...newly } })
   }
   const stale = drift.length ? ` sdlc doctor, first session on plugin ${version}: ${drift.join(" | ")}. Tell the user in one line; change nothing unless they ask.` : ""
-  const fix = (problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : "") + stale +
-    (repeats.length ? ` Mistakes made more than once with no guard yet (lessons.md in the artifacts folder), in ${repeats.join(" | ")}. Avoid them; when this work touches one, add its guard.` : "")
+  const fix = (problems.length ? ` Config problems in ${problems.join(" | ")}. Tell the user in one line; fix sdlc.json only if they ask.` : "") + stale
   // Lane S is spelled out here so a copy or config edit does not load the whole skill.
   const uncurated = roots.filter((r) => { try { return !skillMap(loadConfig(r)).length && loadConfig(r).stacks !== false } catch { return false } })
-  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${libraryLine()}${fix}`
+  return `This workspace follows the sdlc process (sdlc.json in: ${where.join(", ")}). Lane S (copy, config, styling, a rename: no new logic, not even a short branch) needs no skill: say "Lane S" with the reason, edit, and the hooks check it. Before any other code change, review or plan there, invoke the \`sdlc\` skill (once per session; it stays in context) and state the lane (M or L) with its reason.${handed.length ? ` The owner delegated in ${handed.join(" | ")} (read references/delegated.md of the sdlc skill).` : ""}${stageSkills(providers ?? {})}${stackLine(unique(uncurated.flatMap((r) => stackDirs(join(r, "_")))))}${newSkillsLine()}${libraryLine()}${fix}`
 }
 
 const unique = (a) => [...new Set(a)]
+// Every kind of temp file this plugin writes, and the two that versions before 0.14 wrote.
+const OWN_TEMP = /^sdlc-(?:(?:seen|scan|reviewed|touched|bash|specs|epoch|pending|review|index|lessons|said)-.+|(?:nosession|[\da-f]{8}-[\da-f-]{27})\.json)$/
+/** Deletes this plugin's temp files that nothing has written to for seven days: at most once a day, and for a second. What says that a
+ *  review or a transcript was handled stays longer than a host keeps transcripts (30 days), or a resumed session handles it again. */
+function sweepTemp() {
+  const today = new Date().toISOString().slice(0, 10)
+  if (loadState().swept === today) return
+  saveState({ ...loadState(), swept: today })
+  const until = Date.now() + 1000
+  try {
+    for (const name of readdirSync(tmpdir())) {
+      if (Date.now() > until) return
+      if (!OWN_TEMP.test(name)) continue
+      try {
+        const s = statSync(join(tmpdir(), name))
+        if (s.isFile() && Date.now() - s.mtimeMs > (/^sdlc-(reviewed|scan|specs)-/.test(name) ? 60 : 7) * 86_400_000) rmSync(join(tmpdir(), name), { force: true })
+      } catch {} // another session's, or gone already
+    }
+  } catch {} // no temp folder to read
+}
 const repoKey = (r) => process.platform === "win32" ? resolve(r).toLowerCase() : resolve(r) // `d:` and `D:` are one repo
 const pluginVersion = () => {
   try {

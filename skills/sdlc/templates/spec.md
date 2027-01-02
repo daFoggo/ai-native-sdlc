@@ -16,7 +16,10 @@ scope, with everything the quotes ask for that this spec leaves out.>
 `Proved by: <the check, at the highest public interface that reaches it>`.>
 
 ## Design
-<How it fits the existing code: the files and patterns it reuses, the data flow, the UI states.
+Looked at first: <the framework, the installed libraries, the skills, the official docs: what was taken, what was refused and why>
+
+<How it fits the existing code: the files and patterns it reuses, the data flow. For a screen, what each state shows:
+loading, empty, failed, no answer, changed by someone else, session ended, Back, pressed twice.
 Name the docs and .claude/rules files it follows.>
 
 ## Approaches considered
@@ -31,7 +34,6 @@ from. Auth, money, user data: who could abuse it and what stops them.>
 <Where policies conflict, where the spec is unsure, what needs a policy owner. Empty means checked, none found.>
 
 ## Fresh read
-<Written after the fresh reader reports. Understood as: <one or two sentences>. Points: N, used: M; each unused point
-with its reason. Different from what the user asked: <list>. Added: <list>.>
+<Written after the fresh reader reports. Understood as: <one or two sentences>. Points: N. Changed in the spec: <list>. Different from what the user asked: <list>. Added: <list>.>
 
 ## Open questions carried forward

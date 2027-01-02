@@ -54,6 +54,7 @@ export function loadConfig(root) {
   const read = (f) => (existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : {})
   const shared = read(join(dir, "sdlc.json"))
   const local = read(join(dir, "sdlc.local.json"))
+  delete local.delegated // git ignores this file, so nobody would see what it hands over
   // Lists add up (a machine adds a ban or a PATH entry without copying the team's); other values are overridden.
   for (const [k, v] of Object.entries(local)) shared[k] = Array.isArray(v) && Array.isArray(shared[k]) ? [...shared[k], ...v] : v
   return shared

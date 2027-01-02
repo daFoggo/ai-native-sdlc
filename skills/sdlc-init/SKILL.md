@@ -47,7 +47,7 @@ one runs for dozens of turns.
      other repo scripts, tests). Prefer the script CI itself calls, so the two cannot drift. It runs at every Stop
      that changed the repo, so it must stay fast: a test suite of several minutes belongs in CI, with a fast
      subset here (the Stop hook gives all repos nine minutes together and only warns when they run out). A CI step left out
-     (too slow, needs services) is named in CLAUDE.md or AGENTS.md as run by CI only. A failure the agent only
+     (too slow, needs services) goes into `verifyFull` when this machine can run it, else into CLAUDE.md or AGENTS.md as run by CI only. A failure the agent only
      meets in CI is a missing step here.
    - `verifyFast`, when the test suite is too slow for every Stop: first time the suite and list its slowest
      tests (the runner's duration report); a test that sleeps, does I/O or starts a service is the usual cost. Then
@@ -56,6 +56,9 @@ one runs for dozens of turns.
      seconds per repo: time it on a change to a core module, and if it does not fit, keep only what does (lint and
      types, or the affected tests) and leave the rest to `verify`. Full `verify` still runs at
      handoff and CI runs everything, which covers a test the import graph does not link to the change.
+   - `verifyFull`: `[{glob, run}]`, the slow checks of CI (browser tests, an image build) with the files each is for. The agent runs the ones that match
+     before the first push; no hook does. Look at which CI steps turned red in the last weeks.
+   - `delegated`: what the owner hands to the agent, from `spec`, `merge` and `last-round`. Ask once, and write only what they say; otherwise leave it out.
    - `artifacts` and `debt`: where this repo already keeps plans or specs and its debt or TODO list (look in docs/
      and the history). Ask only when it has none, then use the defaults (`docs/sdlc`, `docs/debt.md`).
    - `upstreams`: the project this repo was started from (a template, a starter kit, a shared base), when it has one: look
@@ -63,8 +66,9 @@ one runs for dozens of turns.
      `sdlc.local.json`). A fault that comes from there is then fixed there. This plugin counts without being listed; remove
      the key when there is nothing to list.
    - `check`: per-file checks fast enough to run after every edit (a single-file lint is ~2 s). A formatter's
-     check mode and a line-length rule belong here, so they fail on the edit rather than at the end.
-   - `protect` for vendored or generated paths, `denyBash` for commands the docs forbid, `approve` for the paths and
+     check mode and a line-length rule belong here, so they fail on the edit rather than at the end. Put the formatter's write mode in `fix`
+     beside `run`: it mends the file first, and only what is left costs the agent a turn.
+   - `protect` for vendored or generated paths (a generated one always with `via`, the pattern of every command that writes it: build, dev, tests), `denyBash` for commands the docs forbid, `approve` for the paths and
      commands that need a named person (migrations, infra, production deploys), `tests` globs for fix mode,
      `riskyPaths` whose new logic needs an approved spec (auth, money, migrations: keep it to
      those, since each entry adds a stop). Secret scanning is on unless `"secrets": false`.
@@ -89,7 +93,8 @@ one runs for dozens of turns.
 6. **`REVIEW.md`** at the root from `../sdlc/templates/REVIEW.md`, with the repo's vendored paths and what its
    linters already own.
 7. **CLAUDE.md / AGENTS.md** stays under a page: commands with an example of healthy output, the verify command,
-   a pointer to the sdlc skill and to the docs table. Remove lines that a check from step 3 now enforces. When
+   a pointer to the sdlc skill and to the docs table. Remove lines that a check from step 3 now enforces, and
+   lines that repeat the sdlc skill or what sdlc.json holds (who approves and merges, the rounds, which checks run when): two places drift apart. When
    the team uses several hosts, keep one file and point the other at it (`@AGENTS.md` in CLAUDE.md).
 8. **Each host the team uses** (the hooks are the same script; only the wiring differs):
    - Claude Code: `/plugin marketplace add daFoggo/ai-native-sdlc`, then enable `sdlc@ai-native-sdlc` in the repo's

@@ -19,9 +19,9 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 
 | Boundary | What broke there | The rule |
 |---|---|---|
-| **Host payload** (field names, modes, what a host does with an answer) | `"ask"` still prompted in bypassPermissions (P7); `stop_hook_active` assumed; Codex `apply_patch` paths | Only `normalize()` and the `HOSTS` adapters know a host's payload. One exception: at Stop, the skill trace and the reviewer's result come from Claude Code's transcript and subagent files, and on a host without them these parts do nothing. A field or behavior the code relies on comes from a **recorded real payload** in `hooks/fixtures/<host>/`, not from the docs; until it is recorded, the code must be safe when it is missing. Recorded so far: Codex and Antigravity |
-| **Shell and git** | Regex over raw text banned a grep that only mentioned `pnpm add` (P1); racy-git index mtime (P6); quoted non-ASCII paths; CRLF | Read input the way the tool reads it: `runnable()` keeps only what a shell runs, git output with `-z` and `--no-renames`, text with `\r\n` normalized. Never pattern-match raw command text. What git itself wrote (a merge, cherry-pick, checkout or rebase) is told from an edit by the reflog and the index |
-| **Repo config** (sdlc.json, settings) | A ban that also stopped `pnpm install` (P2); a mapped skill turned off (P3); `debt` in a renamed folder (P5); a typo'd key does nothing | `loadConfig()` is the only reader in the hooks and the review package (`metrics.mjs` still reads `sdlc.json` itself, without `sdlc.local.json`). `configProblems()` checks once at session start what can never work (dead paths, unknown keys, a mapped skill that is off) and says so in one line. A new `denyBash` pattern is tried on a legit command beside the banned one |
+| **Host payload** (field names, modes, what a host does with an answer) | `"ask"` still prompted in bypassPermissions (P7); `stop_hook_active` assumed; Codex `apply_patch` paths | Only `normalize()` and the `HOSTS` adapters know a host's payload. One exception: at Stop, the skill trace and the reviewer's result come from Claude Code's transcript and subagent files, and on a host without them these parts do nothing. A field or behavior the code relies on comes from a **recorded real payload** in `hooks/fixtures/<host>/`, not from the docs; until it is recorded, the code must be safe when it is missing. Recorded so far: Codex, Antigravity, and Claude Code's PowerShell tool |
+| **Shell and git** | Regex over raw text banned a grep that only mentioned `pnpm add` (P1); racy-git index mtime (P6); quoted non-ASCII paths; CRLF | Read input the way the tool reads it: `runnable()` keeps only what a shell runs, git output with `-z` and `--no-renames`, text with `\r\n` normalized. Never pattern-match raw command text. PowerShell quotes differently, so `runnable()` has a branch for it, and `normalize()` writes its folder changes as `cd`; its own parser would cost a PowerShell start for each command. What git itself wrote (a merge, cherry-pick, checkout or rebase) is told from an edit by the reflog and the index |
+| **Repo config** (sdlc.json, settings) | A ban that also stopped `pnpm install` (P2); a mapped skill turned off (P3); `debt` in a renamed folder (P5); a typo'd key does nothing | `loadConfig()` is the only reader. `configProblems()` checks once at session start what can never work (dead paths, unknown keys, a mapped skill that is off) and says so in one line. A new `denyBash` pattern is tried on a legit command beside the banned one |
 
 ## 2. When a hook may block
 
@@ -35,7 +35,8 @@ boundaries, keeps the inside small and pure, and sets one rule for when a hook m
 | **Process** | a review with no `Counts:` line, a `PASS` that shows nothing, on Stop | One hold per silent review (Claude Code only) and per `review.md` this session wrote. A spec nobody else has read gives the user one line and holds nothing. |
 
 A new reason to hold at Stop has to stop a fault in the product, not a missing line in a record: seven such holds in 0.13.0 sent agents back at the
-most expensive moment of a session, one of them for a worktree the session had never changed.
+most expensive moment of a session, one of them for a worktree the session had never changed. What a hook cannot know stays in the skill: who approved a spec,
+or whether a slow check ran.
 
 **The trace.** Each event is one `appendFileSync` inside `trace()`, which never throws; no event adds a hook or
 a process. Every line carries `repo`, the folder name of the git root found by walking up for `.git`. Events:
@@ -51,7 +52,8 @@ A nudge that can repeat forever is a bug, whatever it protects. Every new block 
 ## 3. Token budget
 
 - **Silent when healthy.** Hooks print nothing on pass; `start` adds config problems only when there are some.
-- **Once, then remembered.** Atomic temp markers for each session and advice or rule key avoid concurrent rewrites.
+- **Once, then remembered.** Atomic temp markers for each session and advice or rule key avoid concurrent rewrites. Session start
+  deletes those older than seven days, once a day.
 - **Pay for a file once.** The review package lists artifacts, binary files and files over 800 changed lines by path, and
   inlines the rest of the diff at 5 lines of context; R2/R3 package only the fix (`--since`).
 - **Review depth follows the round.** R1 runs on opus. A scoped follow-up that only checks named fixes (at most 60

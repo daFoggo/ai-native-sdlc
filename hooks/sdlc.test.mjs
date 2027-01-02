@@ -1,12 +1,12 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { basename, dirname, join, relative } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, repeatedLessons, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
+import { HOSTS, check, checkFile, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 
@@ -1836,43 +1836,10 @@ test("a skill the after-write advice had to cut still holds the next edit once, 
   assert.equal(said(home, "guard", e).trim(), "")
 })
 
-test("lessons: session start names a mistake that came back until its guard exists", () => {
-  const home = homeFor()
-  const root = repo({})
-  const ledger = join(root, "docs", "sdlc", "lessons.md")
-  let n = 0
-  const starts = (guard) => {
-    mkdirSync(dirname(ledger), { recursive: true })
-    writeFileSync(ledger, `# Lessons\n\n- 2026-12-01 \`swallowed-error\` catch hid it (a.ts) | guard: none\n- 2026-12-02 \`swallowed-error\` again (b.ts) | guard: ${guard}\n`)
-    return said(home, "start", { cwd: root, session_id: `n${n++}-${basename(root)}` })
-  }
-  assert.match(starts("none"), /swallowed-error \(2 times\)/)
-  assert.match(starts("`lint/no-swallow.mjs`"), /swallowed-error/) // the guard it names is not there
-  mkdirSync(join(root, "lint"))
-  writeFileSync(join(root, "lint", "no-swallow.mjs"), "")
-  assert.doesNotMatch(starts("`lint/no-swallow.mjs`"), /swallowed-error/)
-})
-
 test("PRICES: Opus 5.6 and Sonnet 5.6 have their own rows", () => {
   const usd = (model) => usageCost([{ message: { id: model, model, usage: { input_tokens: 0, cache_read_input_tokens: 1_000_000, output_tokens: 0 } } }]).usd
   assert.equal(usd("claude-opus-5-6").toFixed(2), "0.20")
   assert.equal(usd("claude-sonnet-5-6").toFixed(2), "0.10")
-})
-
-test("lessons: the latest date decides, wherever the line sits, and a guard may carry a line number", () => {
-  const root = repo({})
-  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
-  writeFileSync(join(root, "g.mjs"), "")
-  const open = (...lines) => {
-    writeFileSync(join(root, "docs", "sdlc", "lessons.md"), lines.join("\n"))
-    return repeatedLessons(root, {}).map((x) => x.slug)
-  }
-  const old = (g) => `- 2026-12-01 \`x-y\` a | guard: ${g}`
-  const late = (g) => `- 2026-12-20 \`x-y\` b | guard: ${g}`
-  assert.deepEqual(open(late("g.mjs"), old("none")), [])
-  assert.deepEqual(open(late("none"), old("g.mjs")), ["x-y"])
-  assert.deepEqual(open(old("none"), late("`g.mjs:12`")), [])
-  assert.deepEqual(open(late("none"), late("g.mjs")), []) // same day: the lower line
 })
 
 test("a shell ban stays when the cd cannot work, or when the command still points at the session's repo", () => {
@@ -2038,29 +2005,12 @@ test("a check with {files} runs once for all files of one command, and names the
   assert.equal(readFileSync(join(root, "runs.log"), "utf8"), "a.ts,b c.ts\na.ts\n")
 })
 
-test("upstreams: a guard may name a branch or commit there; any other name with an @ is no guard", () => {
-  const root = repo({})
-  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
-  const c = { upstreams: [{ repo: "https://github.com/me/kit.git" }] }
-  const open = (guard) => {
-    writeFileSync(join(root, "docs", "sdlc", "lessons.md"), `- 2026-12-01 \`x-y\` a | guard: none\n- 2026-12-02 \`x-y\` b | guard: ${guard}\n`)
-    return repeatedLessons(root, c).length === 1
-  }
-  for (const g of ["kit@fix/x-y", "`kit@1a2b3c4`, not merged yet", "ai-native-sdlc@fix/x", "me/kit@fix/x-y", "Me/Kit@fix/x-y", "daFoggo/ai-native-sdlc@fix/x"]) assert.equal(open(g), false, g)
-  for (const repo of ["me/kit", "https://github.com/Me/kit/", "git@github.com:me/kit.git", " me/kit "]) assert.deepEqual(configProblems(root, { upstreams: [{ repo }] }).concat(repeatedLessons(root, { upstreams: [{ repo }] })), [], repo)
-  for (const g of ["kit@", "kit", "other@fix/x", "my-kit@fix/x", "you/kit@fix/x", "me/kit@", "none"]) assert.equal(open(g), true, g)
-})
-
-test("upstreams: a malformed entry is reported and ignored", () => {
+test("upstreams: a malformed entry is reported", () => {
   const root = repo({})
   const home = homeFor()
-  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
-  writeFileSync(join(root, "docs", "sdlc", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n")
   assert.deepEqual(configProblems(root, { upstreams: [{ repo: "me/kit" }, { repo: "me/b", path: "../b" }] }, home), [])
-  for (const upstreams of ["me/kit", {}, ["me/kit"], [null], [{ repo: " " }], [{ path: "../kit" }], [{ repo: "me/kit", path: 1 }]]) {
+  for (const upstreams of ["me/kit", {}, ["me/kit"], [null], [{ repo: " " }], [{ path: "../kit" }], [{ repo: "me/kit", path: 1 }]]) 
     assert.match(configProblems(root, { upstreams }, home).join(), /^upstreams: must be a list/, JSON.stringify(upstreams))
-    assert.deepEqual(repeatedLessons(root, { upstreams }), [])
-  }
 })
 
 test("a spec nobody else read: the line waits until nothing holds the agent, and is not sent where only the agent would see it", () => {
@@ -2200,4 +2150,245 @@ test("a file with an open merge conflict is not checked; once resolved it is", (
   assert.doesNotMatch(r.shell("touch a.ts"), /check failed/)
   writeFileSync(join(r.root, "a.ts"), "bad, still marked unmerged\n")
   assert.match(edited(), /check failed on a\.ts/)
+})
+
+// ---- 0.15.0 ---------------------------------------------------------------------------------------
+
+test("session start says nothing of the lessons: the count was wrong, and the skill searches the file by path", () => {
+  const root = repo({})
+  mkdirSync(join(root, "docs", "sdlc"), { recursive: true })
+  writeFileSync(join(root, "docs", "sdlc", "lessons.md"), "- 2026-12-01 `x-y` a | guard: none\n- 2026-12-02 `x-y` b | guard: none\n")
+  assert.doesNotMatch(start({ cwd: root }), /x-y|no guard/)
+})
+
+const ps = (root, command, more) => ({ ...fixture("pre-powershell.json", root, "claude"), permission_mode: "default", tool_input: { command }, ...more })
+
+test("PowerShell (real payload): the bans and gates of the shell hold there too", () => {
+  const ban = { pattern: "(^|[;&|\\s])(npm|yarn|npx)\\s", reason: "pnpm only" } // the ban of the project that missed it
+  const root = repo({ denyBash: [ban], approve: [{ pattern: "deploy", reason: "the owner" }] })
+  const kind = (command) => guard(ps(root, command))?.kind ?? null
+  assert.equal(guard({ ...fixture("pre-powershell.json", root, "claude") }), null)
+  for (const bad of [
+    "npm install left-pad",
+    "$env:CI = '1'; npm install x",
+    '$d = "C:\\tmp\\"; npm install "x"', // a backslash is no escape: the string ends before the command
+    "$q = \"a `\" b\"; npm install 'x'",
+    "$q = 'it''s'; npm install 'x'",
+    'powershell -NoProfile -Command "npm install x"',
+    "pwsh -c 'npm install x'",
+    'cmd /c "npm install x"',
+    "bash -c 'npm install x'",
+    'Invoke-Expression "npm install x"',
+    "# don't\nnpm install 'x'",
+    "<# don't use yarn #>\nnpm install 'x'",
+    "ls;# don't\nnpm install 'x'",
+    'echo `"hi`"; npm install "x"',
+    'iex -c "npm install x"',
+    'Invoke-Expression -Command:"npm install x"',
+    'iex ("npm install x")',
+    'iex("npm install x")',
+    'powershell "npm install x"',
+    'powershell -ExecutionPolicy Bypass "npm install x"',
+    'pwsh -Command:"npm install x"',
+    "pwsh -Command ('npm install x')",
+    "pwsh -cwa 'npm install x'",
+    "bash -ce 'npm install x'",
+    "bash -euxc 'npm install x'",
+    '$x = powershell "npm install x"',
+    'ls; powershell "npm install x"',
+  ]) assert.equal(kind(bad), "denyBash", bad)
+  for (const ok of [
+    "git commit -m \"docs: never npm install x\"",
+    "Select-String -Path docs -Pattern 'use npm install'",
+    "Set-Content a.md @'\nit's: npm install x\n'@",
+    "Set-Content a.md @\"\nsay \"npm install x\"\n\"@",
+    "pnpm add x",
+    "git switch powershell\ngit commit -m 'never npm install x'",
+    "gh pr create -l powershell -t 'never npm install x'",
+    'Select-String -Path ci.sh -SimpleMatch "use npm install"',
+    'Select-String -Path run-powershell.md -Pattern "use npm install"',
+  ]) assert.equal(kind(ok), null, ok)
+  assert.equal(kind("./deploy.ps1"), "approve")
+})
+
+test("PowerShell: the rules follow Set-Location as they follow cd", () => {
+  const kit = repo({ denyBash: [{ pattern: "npm t", reason: "no" }] })
+  const other = repo({})
+  const kind = (command, cwd = kit) => guard(ps(cwd, command))?.kind ?? null
+  for (const go of ["Set-Location", "cd", "sl", "Push-Location", "set-location -LiteralPath", "Set-Location -Path"]) {
+    assert.equal(kind(`${go} "${other}"; npm t`), null, go)
+    assert.equal(kind(`${go} '${kit}'; npm t`, other), "denyBash", go)
+  }
+  for (const back of ["Pop-Location", "(Pop-Location)", "Pop-Location|Out-Null", "& { ls; Pop-Location}"])
+    assert.equal(kind(`Push-Location "${other}"; ls; ${back}; npm t`), "denyBash", back)
+  assert.equal(kind(`Set-Location -Path:"${kit}"; npm t`, other), "denyBash")
+  if (process.platform === "win32") assert.equal(kind(`Set-Location ~\\${relative(homedir(), kit)}; npm t`, other), "denyBash")
+  assert.equal(kind("Set-Location $d; npm t"), "denyBash") // a folder nobody can know: the session's rules stay
+})
+
+test("PowerShell: a file the command wrote is checked like one that Bash wrote", () => {
+  const root = repo({ check: [{ glob: "**/*.ts", run: "! grep -q bad {file}" }], protect: [{ glob: "gen/**", reason: "generated", via: "make-gen" }] })
+  const call = ps(root, "Set-Content a.ts bad", { session_id: `ps-${basename(root)}` })
+  const run = (mode) => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify(call), encoding: "utf8" }).stdout
+  assert.equal(run("guard"), "")
+  writeFileSync(join(root, "a.ts"), "bad")
+  mkdirSync(join(root, "gen"))
+  writeFileSync(join(root, "gen", "x"), "1")
+  const out = run("bash")
+  assert.match(out, /check failed on a\.ts/)
+  assert.match(out, /gen\/x is protected/)
+  const wired = JSON.parse(readFileSync(new URL("./claude-codex.json", import.meta.url), "utf8")).hooks
+  for (const event of ["PreToolUse", "PostToolUse"]) assert.ok(wired[event].some((h) => new RegExp(`^(${h.matcher})$`).test("PowerShell")), event)
+})
+
+test("delegated: session start names what the owner handed over; an unknown entry is reported and grants nothing", () => {
+  const line = (delegated) => start({ cwd: repo({ delegated }) })
+  assert.match(line(["spec", "merge", "last-round"]), /The owner delegated in [^:]+: spec, merge, last-round/)
+  assert.doesNotMatch(line(["spec", "merge", "last-round"]), /Config problems/)
+  assert.doesNotMatch(start({ cwd: repo({}) }), /delegated/)
+  assert.doesNotMatch(line([]), /delegated/)
+  const local = repo({ delegated: ["spec"] })
+  writeFileSync(join(local, ".claude", "sdlc.local.json"), JSON.stringify({ delegated: ["merge"] }))
+  assert.match(start({ cwd: local }), /The owner delegated in [^:]+: spec \(/) // git ignores that file: nobody would see it
+  const typo = line(["spec", "push"])
+  assert.match(typo, /The owner delegated in [^:]+: spec \(/)
+  assert.match(typo, /Config problems in .*delegated: must be a list/)
+  for (const d of ["merge", { merge: true }, [null], null]) {
+    const m = line(d)
+    assert.match(m, /delegated: must be a list/, JSON.stringify(d))
+    assert.doesNotMatch(m, /The owner delegated/, JSON.stringify(d))
+  }
+})
+
+test("verifyFull: a malformed list is reported, doctor looks for its programs, and Stop never runs it", () => {
+  const home = homeFor()
+  const c = { verify: "true", verifyFull: [{ glob: "src/**", run: "no-such-program-abc --all" }, { glob: ["e2e/**", "src/**"], run: "echo ran > full.log" }] }
+  const root = repo(c)
+  assert.deepEqual(configProblems(root, c, home), [])
+  for (const verifyFull of ["pnpm e2e", [null], [{ glob: "a" }], [{ run: "x" }], [{ glob: "a", run: " " }]])
+    assert.match(configProblems(root, { verifyFull }, home).join(), /^verifyFull: must be a list/, JSON.stringify(verifyFull))
+  mkdirSync(join(root, "src"))
+  writeFileSync(join(root, "src", "a.js"), "1")
+  const out = execFileSync("node", [SCRIPT, "doctor"], { cwd: root, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+  assert.match(out, /program not found: no-such-program-abc/)
+  assert.match(out, /match no file: e2e/)
+  const s = session(c)
+  s.file("src/a.js", "1")
+  s.stop()
+  assert.equal(existsSync(join(s.root, "full.log")), false)
+})
+
+test("doctor names a generated file with no via, and lines of CLAUDE.md that delegated can hold; session start does not", () => {
+  const root = repo({ protect: [{ glob: "src/routeTree.gen.ts", reason: "generated from src/routes by pnpm build" }, { glob: "api/**", reason: "generated", via: "pnpm codegen" }, { glob: "vendor/**", reason: "vendored" }] })
+  for (const d of ["src", "api", "vendor"]) mkdirSync(join(root, d))
+  for (const f of ["src/routeTree.gen.ts", "api/a", "vendor/a"]) writeFileSync(join(root, f), "")
+  writeFileSync(join(root, "CLAUDE.md"), [
+    "# Shop",
+    "- Push a branch, open a pull request, and merge it once its review is closed and CI is green.",
+    "- A merge into main goes live within minutes.",
+    "- The owner delegated the approval of each stage's spec.",
+    "- A Must that was fixed after the third review gets one more scoped review.",
+    "- Read the spec before you build. CI runs the whole suite.",
+    "- Only the user merges.",
+    "- Do not merge; I merge myself.",
+    "- Ask me before merging to main.",
+    "- spec.md must be approved by somebody.",
+  ].join("\n"))
+  const out = execFileSync("node", [SCRIPT, "doctor"], { cwd: root, encoding: "utf8", env: { ...process.env, SDLC_HOME: homeFor() } })
+  assert.match(out, /protect: src\/routeTree\.gen\.ts is generated but has no via/)
+  assert.doesNotMatch(out, /(api|vendor)\/\*\* is generated/)
+  assert.match(out, /CLAUDE\.md lines 2, 4, 5, 7, 8, 9, 10 /)
+  assert.doesNotMatch(start({ cwd: root }), /no via|CLAUDE\.md lines/)
+})
+
+test("check.fix runs before the check, so only what it could not mend is reported", () => {
+  const mend = "node -e \"const fs=require('fs');for(const f of process.argv.slice(1)){fs.writeFileSync(f,fs.readFileSync(f,'utf8').replaceAll('ugly','neat'));fs.appendFileSync('fix.log',f+' ')}\""
+  for (const key of ["{file}", "{files}"]) {
+    const root = repo({ check: [{ glob: "**/*.ts", fix: `${mend} ${key}`, run: `! grep -l -e ugly -e wrong ${key}` }], protect: [{ glob: "gen/**", reason: "x" }] })
+    const text = (f) => readFileSync(join(root, f), "utf8")
+    gitc(root, "commit", "-qm", "init", "--allow-empty")
+    const e = { session_id: `fix-${basename(root)}`, tool_use_id: "b1", tool_name: "Bash", tool_input: { command: "x" }, cwd: root }
+    const run = (mode, command = "x") => spawnSync("node", [SCRIPT, mode], { input: JSON.stringify({ ...e, tool_input: { command } }), encoding: "utf8", cwd: root }).stdout
+    writeFileSync(join(root, "a.ts"), "ugly")
+    assert.equal(check(edit(root, "a.ts")), null, key)
+    assert.equal(text("a.ts"), "neat")
+    writeFileSync(join(root, "a.ts"), "ugly wrong")
+    assert.match(check(edit(root, "a.ts")), /check failed on a\.ts/)
+    assert.equal(text("a.ts"), "neat wrong")
+    // staged, committed or protected: the file stays as it is and the check speaks
+    run("guard")
+    mkdirSync(join(root, "gen"))
+    for (const f of ["s.ts", "gen/g.ts", "w.ts"]) writeFileSync(join(root, f), "ugly")
+    gitc(root, "add", "s.ts")
+    const out = run("bash")
+    assert.match(out, /s\.ts/)
+    assert.match(out, /check failed on [^\n]*gen\/g\.ts/)
+    assert.deepEqual(["s.ts", "gen/g.ts", "w.ts"].map(text), ["ugly", "ugly", "neat"], key)
+    run("guard")
+    writeFileSync(join(root, "c.ts"), "ugly")
+    gitc(root, "add", "c.ts"); gitc(root, "commit", "-qm", "c")
+    assert.match(run("bash", "git add c.ts; git commit -qm c"), /c\.ts/)
+    assert.equal(text("c.ts"), "ugly", key)
+  }
+})
+
+test("check.fix that fails or hangs never hides the check", () => {
+  const root = repo({ check: [{ glob: "*.ts", fix: "exit 3", run: "! grep -q bad {file}" }] })
+  writeFileSync(join(root, "a.ts"), "bad")
+  assert.match(check(edit(root, "a.ts")), /check failed on a\.ts/)
+  writeFileSync(join(root, "a.ts"), "good")
+  assert.equal(check(edit(root, "a.ts")), null)
+  // killed in the middle of a write: the file gets its text back
+  const slow = repo({ check: [{ glob: "*.ts", fix: "printf ha > {file}; sleep 5", run: "true", timeout: 1 }], tests: ["*.test.ts"] })
+  writeFileSync(join(slow, "a.ts"), "whole")
+  check(edit(slow, "a.ts"))
+  assert.equal(readFileSync(join(slow, "a.ts"), "utf8"), "whole")
+  // one that would write after its time is over, under a shell and a child of its own: it is ended, so a later edit stays
+  writeFileSync(join(slow, "late.mjs"), 'import { spawnSync } from "node:child_process"; import { writeFileSync } from "node:fs"\nif (process.argv[3]) setTimeout(() => writeFileSync(process.argv[2], "late"), 2500)\nelse spawnSync(process.execPath, [process.argv[1], process.argv[2], "child"])')
+  // the shape of an npm or pnpm shim: on Windows its exec leaves the tool without a parent
+  writeFileSync(join(slow, "shim"), '#!/bin/sh\nexec node late.mjs "$@"\n', { mode: 0o755 })
+  const forms = ["true; node late.mjs {file}; true", "./shim {file} && ./shim {file}", "./shim {file} >/dev/null 2>&1; true", "echo {file} | xargs node late.mjs", "timeout 60 ./shim {file}"]
+  writeFileSync(join(slow, ".claude", "sdlc.json"), JSON.stringify({ check: forms.map((fix, i) => ({ glob: `${i}.ts`, fix, run: "true", timeout: 1 })) }))
+  for (const i of forms.keys()) {
+    writeFileSync(join(slow, `${i}.ts`), "first")
+    check(edit(slow, `${i}.ts`))
+    writeFileSync(join(slow, `${i}.ts`), "second")
+  }
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
+  assert.deepEqual(forms.filter((_, i) => readFileSync(join(slow, `${i}.ts`), "utf8") !== "second"), [])
+  // too little of the shared time is left to end it safely: it does not start
+  const hasty = repo({ check: [{ glob: "*.ts", fix: "printf new > {file}", run: "true" }] })
+  writeFileSync(join(hasty, "a.ts"), "old")
+  checkFile(join(hasty, "a.ts"), { deadline: Date.now() + 900 })
+  assert.equal(readFileSync(join(hasty, "a.ts"), "utf8"), "old")
+  // a test in fix mode is read-only, for the formatter too
+  const fixing = repo({ check: [{ glob: "*.ts", fix: "printf new > {file}", run: "true" }], tests: ["*.test.ts"] })
+  execFileSync("node", [SCRIPT, "fix", "on"], { cwd: fixing })
+  for (const f of ["x.test.ts", "x.ts"]) { writeFileSync(join(fixing, f), "old"); check(edit(fixing, f)) }
+  assert.deepEqual(["x.test.ts", "x.ts"].map((f) => readFileSync(join(fixing, f), "utf8")), ["old", "new"])
+  assert.match(configProblems(root, { check: [{ glob: "*.ts", run: "x", fix: 1 }] }).join(), /check: fix must be a command/)
+})
+
+test("session start deletes the plugin's own temp files after seven days, once a day, and nothing else", () => {
+  const tmp = mkdtempSync(join(BASE, "marks-"))
+  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp, SDLC_HOME: homeFor() }
+  const root = repo({})
+  const put = (name, days) => { writeFileSync(join(tmp, name), ""); const d = new Date(Date.now() - days * 86_400_000); utimesSync(join(tmp, name), d, d) }
+  const begin = () => spawnSync("node", [SCRIPT, "start"], { input: JSON.stringify({ cwd: root, session_id: "sweep" }), encoding: "utf8", env })
+  const mine = ["sdlc-seen-ab12", "sdlc-touched-s-ab", "sdlc-bash-s-t", "sdlc-review-a1-b2.md", "sdlc-01a1f738-4d41-70b2-adda-8bd4215a95fc.json"]
+  const keep = ["sdlc-notes.txt", "sdlc-plan.json", "other.json"]
+  for (const f of [...mine, ...keep]) put(f, 8)
+  put("sdlc-seen-new", 6)
+  put("sdlc-reviewed-old", 20) // or a resumed session is held for a review it already handled
+  put("sdlc-reviewed-older", 61)
+  mkdirSync(join(tmp, "sdlc-seen-folder"))
+  utimesSync(join(tmp, "sdlc-seen-folder"), new Date(0), new Date(0))
+  assert.equal(begin().status, 0)
+  const left = readdirSync(tmp)
+  assert.deepEqual(mine.filter((f) => left.includes(f)), [])
+  assert.ok(!left.includes("sdlc-reviewed-older"))
+  for (const f of [...keep, "sdlc-reviewed-old", "sdlc-seen-new", "sdlc-seen-folder"]) assert.ok(left.includes(f), f)
+  put("sdlc-seen-later", 8)
+  begin()
+  assert.ok(existsSync(join(tmp, "sdlc-seen-later"))) // swept once today
 })

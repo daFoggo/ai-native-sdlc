@@ -14,7 +14,7 @@ history.
       `scopedReviewLines`.
 - [ ] Measure from the trace how often a gated skill is then loaded.
 - [ ] Revisit the 60,000-character cap per agent with the `put in context` numbers from real sessions: it is a guess.
-- [ ] `metrics.mjs` printed only zeros on tanstart-kit after two days of work: make it useful or remove it.
+- [ ] Repeat the audit of the whole repo inside a long project, not only before a release? One project, one case so far.
 - [ ] No hook counts approvals or sees that the verifier and R1 ran together. Compare the next real lane L changes with
       tanstart-kit's sign-in change before adding one.
 
@@ -34,6 +34,22 @@ history.
       config throw (a visible error, but the check does not run).
 - [ ] `configProblems`: an in-repo folder named `..foo` counts as outside the repo; an absolute `debt` or `artifacts` on
       another Windows drive is not checked (a missed warning only).
+
+- [ ] A review sent through another tool (T3 Code's `delegate_task`) leaves no trace, and no hold sees one without `Counts:`. Left out of 0.15.0: judging the
+      record would hold an agent for a missing line, which [ARCHITECTURE.md](docs/ARCHITECTURE.md#2-when-a-hook-may-block) rules out. The trace could still list it.
+- [ ] `verifyFull` is matched by the agent, not by a command. Add one that prints the matching checks if runs are missed.
+- [ ] PowerShell: text built from variables, `& 'npm'`, `"$(...)"` and a bare `powershell "..."` behind another program (`sudo`, `Start-Process`) are not read,
+      and a search such as `rg -t sh -ce '...'` counts as a shell. Needs PowerShell's own parser, half a second for each command.
+- [ ] Bash tool: a ban written as `(^|[;&|\s])npm` does not match right after the quote of `bash -c 'npm ...'` (in PowerShell the quote is taken off).
+      Closing it is a new hold for old configs.
+
+## Decided against
+
+- **A machine for tests that prove nothing** (branch `feat/tests-on-old-code`, 2026-12-29, three commits up to `e2c0e64`, never merged). A `testRun` key and
+  `unguarded.mjs` (224 lines, 273 of tests) undid each added line and replaced block in a temporary worktree, ran the changed tests, and named what
+  stayed green. Measured on 50 lessons of one project: a machine could find about 10, about 7 without a browser; 23 were cases that both code and test
+  forgot, which only a reader sees. Left out of 0.14.0, whose aim was less to maintain, and again after the audit of 2027-01-02: 4 of 12 sampled would
+  fall to "see it fail for the right reason", which the skill already asks for. The commits are kept under the tag `archive/tests-on-old-code`.
 
 ## Open: other agent hosts
 
@@ -80,6 +96,7 @@ history.
 
 | Version | What changed |
 |---|---|
+| 0.15.0 | After the first whole project. `delegated`: the owner hands over approving specs, merging, or a fourth look. `verifyFull`: slow checks before the first push. `check[].fix`: the formatter mends before it reports. PowerShell is guarded like Bash. An audit of the whole repo before a release. The verifier looks at whole pages at five widths and in every state. Faults upstream wait until the change at hand is done. Session start deletes its old temp files and no longer counts lessons, which it counted wrongly. `metrics.mjs` is gone. |
 | 0.14.1 | Every saved spec opens with the request quoted word for word, wherever it came from, so the fresh readers can see what the spec dropped. |
 | 0.14.0 | Trimmed. SKILL.md fits in one read; provider details, rare cases and upstream faults are in files read only when needed. Minor findings alone cost no extra round, and a change nobody can use yet gets no verifier. Screens are compared with the design reference by pictures while building. Stop holds for three reasons instead of eight and judges only the session's own work. Files that git brings in, and files in conflict, are no longer treated as edits. A PASS needs a result, not only a name. |
 | 0.13.0 | Every fix pass that changes code gets a scoped review, minor fixes too. Stop asks for the evidence behind a `PASS`, and shows the user's own words when a review closes. `{files}` in a `check`. |
