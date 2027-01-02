@@ -60,7 +60,7 @@ one runs for dozens of turns.
      before the first push; no hook does. Look at which CI steps turned red in the last weeks, and read why. When the cause is mostly that CI is another system than
      this machine (Linux text and fonts, a missing local file, a browser only CI has) or a commit nobody tried as it was pushed, offer the repo (it needs Docker or another container runtime on the machine) one command that checks out the last commit in the
      container image CI uses, runs the commands CI runs and repeats the changed browser tests three times, and a pre-push hook that refuses code it did not see. An example:
-     [khanh-linh-furniture](https://github.com/daFoggo/khanh-linh-furniture/blob/main/tooling/rehearse.ts).
+     [khanh-linh-furniture](https://github.com/daFoggo/khanh-linh-furniture/blob/69c3b99bf9e378603de1672b7a4e3f0e94a20cfc/tooling/rehearse.ts).
    - `delegated`: what the owner hands to the agent, from `spec`, `merge` and `last-round`. Ask once, and write only what they say; otherwise leave it out.
    - `artifacts` and `debt`: where this repo already keeps plans or specs and its debt or TODO list (look in docs/
      and the history). Ask only when it has none, then use the defaults (`docs/sdlc`, `docs/debt.md`).
