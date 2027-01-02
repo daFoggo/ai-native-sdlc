@@ -23,10 +23,19 @@ Every fix in the hooks was seen failing first. The whole suite on the result: 17
 ## R2, scoped. Snapshot: b8b1259
 Fresh reviewer Opus 5.6: must=1 should=1 minor=1. Findings 2 to 10 addressed, the rejection of 8 holds (listing 12,702 entries 19 ms, one by one 53 ms).
 1. Must, finding 1 was not closed on Windows: a shim of npm or pnpm does `exec node`, Git Bash then loses the parent link, and `taskkill /T` missed the
-   formatter in 5 of 7 command forms: fixed, `hooks/timed.mjs` ends the whole process group. Four forms in the test, three of them seen failing first.
+   formatter in 5 of 7 command forms: fixed, `hooks/timed.mjs` ends the whole process group. Four forms in the test, three seen failing first.
 2. Should, `powershell` as an argument (`gh pr create -l powershell -t '...'`, `git switch powershell` on the line before) made a mention count as a command:
    fixed, it counts only where a command starts.
 3. Minor, `bash -ce`, `pwsh -cwa`, `pwsh -Command ('...')` were not seen: fixed.
+
+## R3, scoped, the last. Snapshot: 7d9cfd4
+Fresh reviewer Opus 5.6: must=0 should=1 minor=3. All three findings of R2 addressed.
+1. Should, a formatter behind `timeout 60` or `set -m` gets a process group of its own and outlived the limit: fixed, by session instead of group (the
+   reviewer had run that change), and with `pkill -s` on Linux and macOS. The form is in the test, seen failing first on Windows.
+2. Minor, with a few milliseconds left the session is not known yet: fixed, `fix` does not start with less than a second left.
+3. Minor, `bash -euxc` and `$x = powershell "..."` were hidden again: fixed. `sudo powershell "..."` and the like: named in ROADMAP.
+4. Minor, `rg -t sh -ce '...'` is refused: Ruling: left, named in ROADMAP. Cost if wrong: one search written another way.
+No reviewer read these last fixes, since three rounds are the limit; the tests and CI did.
 
 Outside this change: in the Bash tool a ban written as `(^|[;&|\s])npm` does not match right after the quote of `bash -c 'npm ...'`. It was so before; a line
 in ROADMAP, since closing it is a new hold for old configs.

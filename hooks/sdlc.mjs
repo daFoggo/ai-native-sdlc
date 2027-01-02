@@ -347,7 +347,7 @@ function guardDispatch(e) {
 export function runnable(command, powershell = false) {
   // PowerShell escapes with a backtick or by doubling the quote; a backslash is an ordinary character there.
   if (powershell) {
-    const RUNS = /(?:(?<![\w.-])(?:(?:ba|z|da)?sh(?:\.exe)?\s(?:[^;|&\n]*\s)?-[a-z]{0,2}c[a-z]{0,2}|(?:powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-c(?:o|om|omm|omma|omman|ommand|ommandWithArgs|wa)?[\s:(]*|cmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|(?:iex|Invoke-Expression)(?:\s+-c[a-z]*)?[\s:(]*|ssh(?:\s+-\S+)*\s+\S+)|(?:^|[\n;|&({])[ \t]*(?:\S*[\\/])?powershell(?:\.exe)?[ \t]+(?:-?\w+[ \t]+)*)\s*$/i
+    const RUNS = /(?:(?<![\w.-])(?:(?:ba|z|da)?sh(?:\.exe)?\s(?:[^;|&\n]*\s)?-[a-z]*c[a-z]{0,2}|(?:powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-c(?:o|om|omm|omma|omman|ommand|ommandWithArgs|wa)?[\s:(]*|cmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|(?:iex|Invoke-Expression)(?:\s+-c[a-z]*)?[\s:(]*|ssh(?:\s+-\S+)*\s+\S+)|(?:^|[\n;|&({=])[ \t]*(?:\S*[\\/])?powershell(?:\.exe)?[ \t]+(?:-?\w+[ \t]+)*)\s*$/i
     return command.replace(/`[\s\S]|@'\r?\n[\s\S]*?\n'@|@"\r?\n[\s\S]*?\n"@|'(?:[^']|'')*'|"(?:`[\s\S]|""|[^"`])*"|<#[\s\S]*?#>|(?<=^|[\s;(){}|&])#[^\n]*/g, (q, at, s) => (q[0] === "`" ? q : /^<?#/.test(q) ? " " : RUNS.test(s.slice(Math.max(0, at - 300), at)) ? ` ${q.replace(/^@?['"]|['"]@?$/g, "")} ` : "''"))
   }
   const RUNS = /(?:\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*|\beval|\bssh(?:\s+-\S+)*\s+\S+)\s*$/
@@ -1120,7 +1120,7 @@ function runCheck(c, files, root, config, { deadline, session, keep = [] }) {
   const fill = (cmd, list) => cmd.replace(/\{files?\}/g, () => list.map((f) => quote(posixRelative(cwd, f))).join(" "))
   const timeout = () => Math.min((c.timeout ?? 15) * 1000, deadline - Date.now())
   const t0 = Date.now()
-  if (typeof c.fix === "string" && c.fix.trim() && timeout() > 0) {
+  if (typeof c.fix === "string" && c.fix.trim() && timeout() >= Math.min(1000, (c.timeout ?? 15) * 1000)) {
     const closed = [...(config.protect ?? []).map((p) => p.glob), ...(existsSync(fixFlag(root)) ? [config.tests ?? []] : [])].flat()
     const before = new Map(files.filter((f) => !keep.includes(f) && !matches(posixRelative(root, f), closed)).map((f) => [f, readFileSync(f)]))
     // What it could not mend, `run` reports. Killed in the middle of a write, it may leave half a file.

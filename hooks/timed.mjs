@@ -5,15 +5,15 @@ import { spawn, spawnSync } from "node:child_process"
 const [command, ms] = process.argv.slice(2)
 const win = process.platform === "win32"
 const p = spawn("bash", ["-c", 'echo $$; eval "$1" >/dev/null 2>&1', "timed", command], { stdio: ["ignore", "pipe", "ignore"], detached: !win })
-let group = ""
-p.stdout.on("data", (d) => (group += d))
+let session = ""
+p.stdout.on("data", (d) => (session += d))
 let over = false
 p.on("error", () => process.exit(1)).on("exit", (code) => over || process.exit(code === 0 ? 0 : 1))
 
-/** The Windows ids of what is left of the command's process group. Git Bash loses the parent link when a script does
- *  `exec node`, as the shims of npm and pnpm do, but it keeps the group. */
+/** The Windows ids of what is left of the command's session. Git Bash loses the parent link when a script does `exec node`,
+ *  as the shims of npm and pnpm do, and `timeout` makes a process group of its own; both keep the session. */
 const members = () =>
-  spawnSync("bash", ["-c", 'for d in /proc/[0-9]*; do read -r g <$d/pgid && [ "$g" = "$1" ] && read -r w <$d/winpid && echo "$w"; done 2>/dev/null', "members", group.trim()], { encoding: "utf8" })
+  spawnSync("bash", ["-c", 'for d in /proc/[0-9]*; do read -r s <$d/sid && [ "$s" = "$1" ] && read -r w <$d/winpid && echo "$w"; done 2>/dev/null', "members", session.trim()], { encoding: "utf8" })
     .stdout?.split(/\s+/).filter(Boolean) ?? []
 
 setTimeout(() => {
@@ -26,6 +26,7 @@ setTimeout(() => {
     try {
       process.kill(-p.pid, "SIGKILL")
     } catch {} // it ended by itself just now
+    spawnSync("pkill", ["-KILL", "-s", String(p.pid)]) // what made a group of its own, as `timeout` does
   }
   process.exit(124)
 }, Number(ms))

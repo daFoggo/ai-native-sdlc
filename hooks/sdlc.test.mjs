@@ -6,7 +6,7 @@ import { basename, dirname, join, relative } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { HOSTS, check, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
+import { HOSTS, check, checkFile, configProblems, findSecret, guard, hostOf, markTouched, normalize, readTrace, scanTranscript, start, traceReport, usageCost, verify } from "./sdlc.mjs"
 
 const SCRIPT = fileURLToPath(new URL("./sdlc.mjs", import.meta.url))
 
@@ -2193,6 +2193,8 @@ test("PowerShell (real payload): the bans and gates of the shell hold there too"
     "pwsh -Command ('npm install x')",
     "pwsh -cwa 'npm install x'",
     "bash -ce 'npm install x'",
+    "bash -euxc 'npm install x'",
+    '$x = powershell "npm install x"',
     'ls; powershell "npm install x"',
   ]) assert.equal(kind(bad), "denyBash", bad)
   for (const ok of [
@@ -2345,7 +2347,7 @@ test("check.fix that fails or hangs never hides the check", () => {
   writeFileSync(join(slow, "late.mjs"), 'import { spawnSync } from "node:child_process"; import { writeFileSync } from "node:fs"\nif (process.argv[3]) setTimeout(() => writeFileSync(process.argv[2], "late"), 2500)\nelse spawnSync(process.execPath, [process.argv[1], process.argv[2], "child"])')
   // the shape of an npm or pnpm shim: on Windows its exec leaves the tool without a parent
   writeFileSync(join(slow, "shim"), '#!/bin/sh\nexec node late.mjs "$@"\n', { mode: 0o755 })
-  const forms = ["true; node late.mjs {file}; true", "./shim {file} && ./shim {file}", "./shim {file} >/dev/null 2>&1; true", "echo {file} | xargs node late.mjs"]
+  const forms = ["true; node late.mjs {file}; true", "./shim {file} && ./shim {file}", "./shim {file} >/dev/null 2>&1; true", "echo {file} | xargs node late.mjs", "timeout 60 ./shim {file}"]
   writeFileSync(join(slow, ".claude", "sdlc.json"), JSON.stringify({ check: forms.map((fix, i) => ({ glob: `${i}.ts`, fix, run: "true", timeout: 1 })) }))
   for (const i of forms.keys()) {
     writeFileSync(join(slow, `${i}.ts`), "first")
@@ -2354,6 +2356,11 @@ test("check.fix that fails or hangs never hides the check", () => {
   }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
   assert.deepEqual(forms.filter((_, i) => readFileSync(join(slow, `${i}.ts`), "utf8") !== "second"), [])
+  // too little of the shared time is left to end it safely: it does not start
+  const hasty = repo({ check: [{ glob: "*.ts", fix: "printf new > {file}", run: "true" }] })
+  writeFileSync(join(hasty, "a.ts"), "old")
+  checkFile(join(hasty, "a.ts"), { deadline: Date.now() + 900 })
+  assert.equal(readFileSync(join(hasty, "a.ts"), "utf8"), "old")
   // a test in fix mode is read-only, for the formatter too
   const fixing = repo({ check: [{ glob: "*.ts", fix: "printf new > {file}", run: "true" }], tests: ["*.test.ts"] })
   execFileSync("node", [SCRIPT, "fix", "on"], { cwd: fixing })

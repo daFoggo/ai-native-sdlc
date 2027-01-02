@@ -38,7 +38,8 @@ history.
 - [ ] A review sent through another tool (T3 Code's `delegate_task`) leaves no trace, and no hold sees one without `Counts:`. Left out of 0.15.0: judging the
       record would hold an agent for a missing line, which [ARCHITECTURE.md](docs/ARCHITECTURE.md#2-when-a-hook-may-block) rules out. The trace could still list it.
 - [ ] `verifyFull` is matched by the agent, not by a command. Add one that prints the matching checks if runs are missed.
-- [ ] PowerShell: text built from variables, `& 'npm'` and `"$(...)"` are not read. Needs PowerShell's own parser, half a second for each command.
+- [ ] PowerShell: text built from variables, `& 'npm'`, `"$(...)"` and a bare `powershell "..."` behind another program (`sudo`, `Start-Process`) are not read,
+      and a search such as `rg -t sh -ce '...'` counts as a shell. Needs PowerShell's own parser, half a second for each command.
 - [ ] Bash tool: a ban written as `(^|[;&|\s])npm` does not match right after the quote of `bash -c 'npm ...'` (in PowerShell the quote is taken off).
       Closing it is a new hold for old configs.
 
