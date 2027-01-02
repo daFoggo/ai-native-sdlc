@@ -7,7 +7,8 @@ description: The development process for a repo that has an sdlc.json (in .agent
 
 From request to merge: each stage leaves something the next one reads, machines check what they can, humans decide at the
 gates. The repo's `sdlc.json` (in `.agents/` or `.claude/`) holds its settings; `<artifacts>` below is the folder it names, else
-`docs/sdlc`. Three files are read only when their case comes up:
+`docs/sdlc`. Where a skill of another plugin disagrees with this one, this one decides: who approves and when, where files go, when a test is needed, the
+review, commits. These files are read only when their case comes up:
 
 - [references/providers.md](references/providers.md): which skill does which stage, hosts without the plugin's agents, the reviewer's model.
 - [references/rare-cases.md](references/rare-cases.md): a dirty tree at the start, several repos, a new request in the middle, an
@@ -31,11 +32,14 @@ gates. The repo's `sdlc.json` (in `.agents/` or `.claude/`) holds its settings; 
 - Note `git rev-parse HEAD` per repo you will change: it is the review's `<base>`.
 - **One stop.** The user approves `spec.md`, and nothing else before the build. Plain lane M has no stop. Stop again only when the
   approved spec turns out wrong, or for something that needs the user (`approve` in sdlc.json, a push, what cannot be undone).
+- **What the owner handed over** (`delegated` in sdlc.json, named at session start) changes who approves, who merges and what follows R3:
+  read [delegated.md](references/delegated.md) when there is an entry. Never add one without the owner's word.
 
 ## 2. Spec and plan
 
 Lane L and risky lane M save them in `<artifacts>/YYYY-MM-DD-<slug>/`, from [templates/](templates/). Plain lane M keeps both in chat.
 Before lane L's spec or plan, and before any bug or new page, load the skill for that stage ([providers](references/providers.md)).
+In lanes M and L, search `<artifacts>/lessons.md` for the files you will change.
 
 **`spec.md`**: the intent, numbered requirements, the design, and what is unsure (**Areas of concern**).
 - `## Intent` opens with the request word for word, written before anything else: each message or issue text that states or changes it, in
@@ -50,8 +54,8 @@ Before lane L's spec or plan, and before any bug or new page, load the skill for
   `unproven, accepted` and why it cannot be tested here.
 - Auth, money or user data: say who could abuse it and what stops them.
 - Then someone who was not in the conversation reads it, once: dispatch `sdlc:spec-reader` with the spec path and nothing else.
-  Check its points against the code, fix the spec, and add `## Fresh read`: how the reader understood it, `Points: N, used: M`,
-  why each other point was not used, and what the spec adds to or changes in the request. No `Points:` line in the reply means it did not
+  Check its points against the code, fix the spec, and add `## Fresh read`: how the reader understood it, its `Points: N`, what you changed in the spec,
+  and what the spec adds to or changes in the request. No `Points:` line in the reply means it did not
   run: send it once more, then write `not run`. The approval message repeats how the reader understood it, and the differences.
 
 **`plan.md`** (lane L): the files, the order, and per task the test that proves it and the rule cards that bind it. Each task works end to end
@@ -88,12 +92,12 @@ before the next one starts. Update the plan in the same commit when the build de
    and what came out, or a picture. Without a verifier the table is one `NOT RUN` row with the reason. Edit nothing until both have reported.
 3. **One fix pass for everything**: Must, Should, Minor and each `FAIL`. A fix with logic gets a test that failed first, and
    covers every place the pattern occurs, not only the line cited. You may reject a finding: `Ruling: <finding> — <why> — <cost if wrong>`, where
-   the why is something the reviewer could have read. Only the user defers one. `review.md`, in the change's artifact folder, holds the
-   report, one line per finding (fixed, ruled, deferred), `<base>` and each `Snapshot:`; update it after every round.
+   the why is something the reviewer could have read. Only the user defers one. `review.md`, in the change's artifact folder, holds `<base>`, each `Snapshot:`
+   and `Counts:`, one line per fixed finding, each ruling, what is open and the proof table, not the reviewer's prose; update it after every round.
 4. **R2, scoped**, when the pass fixed a Must, a Should or a `FAIL`: `review-package.mjs <base> --since <Snapshot of R1>`, `mode: scoped`, that package
    and the open findings only. Rerun the verifier on the failed IDs beside it. **Minors alone never cost a round**: fix them, run verify, done.
-5. Still a Must or Should open: one more pass and **R3**, scoped, since the snapshot of R2, the last. What is open after that goes to the user with your rulings;
-   a fourth round does not converge, the fault is in the spec or the plan.
+5. Still a Must or Should open: one more pass and **R3**, scoped, since the snapshot of R2, the last. What is open after that goes to the user with your rulings,
+   unless `last-round` is delegated; more rounds do not converge, the fault is in the spec or the plan.
 
 A reply with no `Counts:` line is no review, however good it reads: send it once more (not a round). If that fails too, stop and tell the user.
 
@@ -101,6 +105,8 @@ A reply with no `Counts:` line is no review, however good it reads: send it once
 
 - Verify passed on the final tree: read its result, do not assume it. With `verifyFast` in sdlc.json, Stop runs only the quick one: run
   `verify` yourself. A check that was pending, skipped or timed out is named with its reason, never called a pass.
+- Before the first push, run each `verifyFull` command in sdlc.json whose `glob` matches a file of this change. One that did not run is a NOT RUN row in `## Proof`
+  with its reason. A failure is a Must: fix it, with a scoped round if one is left.
 - UI changes were opened in the running app; say what you exercised.
 - Report: the proof table first, with its pictures; what changed; the rounds used; each `Ruling:`; what is deferred, also added to the
   repo's debt file (`debt` in sdlc.json, else `docs/debt.md`) with each new `shortcut:`.
@@ -109,4 +115,6 @@ A reply with no `Counts:` line is no review, however good it reads: send it once
   level that works: types, then a lint rule, then a test, and only for a judgment call a line in CLAUDE.md or AGENTS.md. Too big for
   this change: propose it as the next one. If the cause lies upstream, follow [upstream.md](references/upstream.md).
 - Update the repo's verification skill or feature map when users can do something new, and say when agent instructions became stale.
-- Commit, push and merge only when the user asks. This loop never replaces the human who approves the merge.
+- Before a release, and not at every stage, do the [audit of the whole repo](references/release-audit.md), also when every review is closed.
+- Commit, push and merge only when the user asks, or as `delegated` says. Once the pull request shows as merged, remove the worktree and the branch you made for
+  it, if `git status` is clean there; never force away work that is nowhere else.

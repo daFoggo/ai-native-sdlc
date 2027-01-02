@@ -1,0 +1,22 @@
+{
+  "session_id": "ee087fff-ec6d-4dd8-ac72-ca8cceef0c81",
+  "transcript_path": "__TRANSCRIPT__",
+  "cwd": "__CWD__",
+  "scratchpad_dir": "__SCRATCHPAD__",
+  "prompt_id": "7ac089a2-c15f-4590-9889-9847f54d7622",
+  "permission_mode": "bypassPermissions",
+  "effort": {
+    "level": "medium"
+  },
+  "model": "claude-haiku-5-5",
+  "context_window": {
+    "context_window_size": 1000000
+  },
+  "hook_event_name": "PreToolUse",
+  "tool_name": "PowerShell",
+  "tool_input": {
+    "command": "Set-Location .; Set-Content a.txt \"x\"; git status --short",
+    "description": "Write a.txt in the working directory and show git status"
+  },
+  "tool_use_id": "toolu_012iaExYvTPbgxZCgEpnpVxi"
+}

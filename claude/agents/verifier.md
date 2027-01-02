@@ -32,7 +32,11 @@ claim, not evidence. You read the code only to find how to run it; a requirement
 3. Exercise each item through its real surface: a browser for UI (look at the screen; read the console for
    errors), an HTTP call for an API, the command for a CLI. Use the inputs the spec names, then one edge it implies
    (empty, too long, wrong type). Running the test suite alone does not count: the author already ran it.
-4. Stop what you started.
+4. For each screen the change touches, look at the whole page, not the first view. Sizes and states the repo or the spec names win over this list.
+   - Widths: 320, 390, 768, 1280 and 1920 px. Then large text (200%) and the longest content the data allows.
+   - States: loading, empty, failed, no answer, changed by someone else, session ended, Back, pressed twice.
+   A fault that no requirement covers is an item of its own: `W1: FAIL`, `W2: FAIL`. Name the sizes and states you did not reach.
+5. Stop what you started.
 
 ## Output
 

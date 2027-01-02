@@ -13,16 +13,14 @@ sdlc.json names another skill, or `"inline"`; one that is not installed is done 
 | ui-new | none, a repo names its own | the repo's design docs |
 | review | the reviewer of the sdlc skill | same |
 
-Invoke a skill once per session (Claude: the Skill tool; Codex: `$name`; Gemini and Antigravity: activate it). The sdlc skill binds it: its
-lanes, test policy, one stop and three rounds win, and its files go to the artifacts folder, not `docs/superpowers/`.
+Invoke a skill once per session (Claude: the Skill tool; Codex: `$name`; Gemini and Antigravity: activate it). The sdlc skill decides where the two
+disagree: no questions to a user who said they will not answer, no stop or review of the other skill's own, files in the artifacts folder.
 
-- **brainstorming** asks questions one by one. When the user said they will not answer, write intent and spec inline. "Just decide" is the
-  approval; write that in the spec. The approaches and your pick go in the spec, not in a stop of their own.
-- **writing-plans** ends by asking for a plan review and how to execute. Neither goes to the user: the spec's approval covers the plan.
-- **subagent-driven-development** runs only on lane L with a `plan.md` saved in the last day, or when `providers.build` names it; the
-  hook refuses it otherwise. It costs two to three times a build in the main session, so use it for several independent
-  tasks, with one fix round each, and keep only the review of the sdlc skill.
-- **executing-plans** as `build`: skip its last section (its own review, a commit, a cleanup).
+"Just decide" from the user is the approval of the spec; write that in it.
+
+**subagent-driven-development** runs only on lane L with a `plan.md` saved in the last day, or when `providers.build` names it; the
+hook refuses it otherwise. It costs two to three times a build in the main session, so use it for several independent
+tasks, with one fix round each.
 
 ## Agents and models
 
