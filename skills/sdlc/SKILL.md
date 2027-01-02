@@ -106,7 +106,8 @@ A reply with no `Counts:` line is no review, however good it reads: send it once
 - Verify passed on the final tree: read its result, do not assume it. With `verifyFast` in sdlc.json, Stop runs only the quick one: run
   `verify` yourself. A check that was pending, skipped or timed out is named with its reason, never called a pass.
 - Before the first push, run each `verifyFull` command in sdlc.json whose `glob` matches a file of this change. One that did not run is a NOT RUN row in `## Proof`
-  with its reason. A failure is a Must: fix it, with a scoped round if one is left.
+  with its reason. A failure is a Must: fix it, with a scoped round if one is left. Push the commit that was checked, not a later one with more code in it.
+- While CI runs, begin the next change on a new branch. After a red run, find the cause here before you push again: a second run in the hope that it passes hides a flaky test.
 - UI changes were opened in the running app; say what you exercised.
 - Report: the proof table first, with its pictures; what changed; the rounds used; each `Ruling:`; what is deferred, also added to the
   repo's debt file (`debt` in sdlc.json, else `docs/debt.md`) with each new `shortcut:`.

@@ -35,6 +35,7 @@ break code it does not touch; when a signature or behavior changes, grep the cal
    test that restates the implementation or asserts on internals or mock calls where the visible result could be checked.
 
 Every finding needs a concrete case: "this input or situation leads to this wrong result". No case, no finding.
+When the cause is a pattern and not one slip, name the pattern and every place in the repo where it occurs, so one fix covers all.
 Re-read the lines before you report. No style taste, no "consider", nothing a linter or the formatter owns.
 
 ## Scoped mode
@@ -49,6 +50,8 @@ fix diff goes under "Outside scope" and never reopens the loop. This is what mak
 - **Should fix**: risky logic without a test, real slowness, a near-copy that must change together.
 - **Minor**: everything else worth a line. Minor never blocks a round; the author fixes it in the same
   pass as the others.
+- **Pre-existing**: a fault that was there before this change and that the change does not make worse. List it last, and do not count
+  it: the author puts it in the debt file or fixes it on its own.
 
 ## Output
 
@@ -60,5 +63,5 @@ and what happens if it ships. End with:
 - `Declined to judge:` behaviors you set aside as outside the spec, one line each (the executor rules on them).
 - `Not checked:` one line, if something mattered and you could not check it.
 - `Counts: must=N should=N minor=N` as the very last line, digits only. Full mode counts every finding; scoped mode
-  counts the findings still open (NOT ADDRESSED plus new breakage in the fix). Outside-scope notes do not count. The
+  counts the findings still open (NOT ADDRESSED plus new breakage in the fix). Outside-scope notes and pre-existing faults do not count. The
   plugin's Stop hook reads this line and records it; nothing else in your reply is recorded.
