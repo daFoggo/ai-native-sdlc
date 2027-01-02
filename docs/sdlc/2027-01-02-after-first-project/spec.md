@@ -98,7 +98,7 @@ parser, which costs a PowerShell start (about half a second) for each command.
   command, and a folder given by a variable. The docs say so.
 - Line ends and quotes differ between PowerShell 5.1 and 7 in nothing used here.
 - Other hosts: PowerShell only reaches Claude Code. `fix` runs on all of them, but the live run was on Claude Code; on Codex a patch whose context a formatter
-  changed may be refused and written again: unproven, and only for a repo that sets `fix`.
+  changed may be refused and written again: `unproven, accepted`, it costs one more try and only in a repo that sets `fix`.
 - `fix` after a shell command may format a file that another session in the same checkout wrote in that moment. Work in separate worktrees avoids it.
 
 ## Fresh read

@@ -64,7 +64,7 @@ const rootsFor = (dir) => (findRoot(dir) ? [findRoot(dir)] : verifyRoots(dir))
 
 /** The folder a shell word names: unquoted, `~` expanded, and Git Bash's `/d/x` as `d:/x` on Windows. */
 function shellDir(cwd, word) {
-  const dir = word.replace(/^["']|["']$/g, "").replace(/^~(?=\/|$)/, homedir())
+  const dir = word.replace(/^["']|["']$/g, "").replace(/^~(?=[\\/]|$)/, homedir())
   return resolve(cwd, process.platform === "win32" ? dir.replace(/^\/([a-z])(?=\/|$)/i, "$1:/") : dir)
 }
 
@@ -146,6 +146,14 @@ function run(cmd, cwd, config, timeoutMs) {
   return { ok: false, pending, out }
 }
 
+// Ends what a command started too: spawnSync's own limit ends only the shell, and a formatter left alive would write
+// over the next edit. Exit 124: the time was over.
+const TREE = `const { spawn, spawnSync } = require("node:child_process"), [cmd, ms] = process.argv.slice(1), win = process.platform === "win32"
+const p = spawn("bash", ["-c", cmd], { stdio: "ignore", detached: !win })
+p.on("error", () => process.exit(1)).on("exit", (code) => process.exit(code === 0 ? 0 : 1))
+setTimeout(() => { p.removeAllListeners("exit"); try { win ? spawnSync("taskkill", ["/T", "/F", "/PID", String(p.pid)]) : process.kill(-p.pid, "SIGKILL") } catch {} process.exit(124) }, Number(ms))`
+const timedOut = (cmd, cwd, config, ms) => spawnSync(process.execPath, ["-e", TREE, cmd, String(ms)], { cwd, env: env(config), stdio: "ignore" }).status === 124
+
 const tail = (text, n = 30) => text.split("\n").slice(-n).join("\n")
 const quote = (s) => `'${s.replaceAll("'", `'\\''`)}'`
 
@@ -166,7 +174,7 @@ function gitIgnored(root, abs) {
 
 const SHELL_TOOLS = /^(Bash|PowerShell|run_shell_command|run_command|shell|exec_command)$/i
 // PowerShell's words for `cd`, so that the code which follows a command into another folder reads one language.
-const PS_MOVE = /(?<![\w\\/.-])(?:(?:Set|Push|Pop)-Location|chdir|cd|sl|pushd|popd)(?=\s|;|$)(?:\s+-(?:Literal)?Path\b)?/gi
+const PS_MOVE = /(?<![\w\\/.-])(?:(?:Set|Push|Pop)-Location|chdir|cd|sl|pushd|popd)(?![\w-])(?:\s+-(?:Literal)?Path\b:?)?/gi
 // File-writing tools: Claude, Codex (apply_patch), Gemini CLI, Antigravity. Reads are never guarded or checked.
 const EDIT_TOOLS = /^(Edit|Write|MultiEdit|NotebookEdit|apply_patch|write_file|replace|write_to_file|replace_file_content|multi_replace_file_content|edit_file)$/i
 const PATH_KEYS = ["file_path", "notebook_path", "path", "Path", "filePath", "absolute_path", "TargetFile", "targetFile"]
@@ -195,7 +203,7 @@ export function normalize(input) {
     shell,
     command,
     runs: runnable(command, powershell), // what of it a shell runs
-    moves: powershell ? command.replace(PS_MOVE, "cd") : command, // the same command, its folder changes written as `cd`
+    moves: powershell ? command.replace(PS_MOVE, "cd ") : command, // the same command, its folder changes written as `cd`
     files: EDIT_TOOLS.test(tool) ? editedFiles(ti, cwd) : [],
     session: input.session_id ?? input.sessionId ?? input.conversationId ?? "nosession",
     agent: input.agent_id ?? "main", // Claude sets agent_id inside a subagent, whose context is its own
@@ -343,8 +351,8 @@ function guardDispatch(e) {
 export function runnable(command, powershell = false) {
   // PowerShell escapes with a backtick or by doubling the quote; a backslash is an ordinary character there.
   if (powershell) {
-    const RUNS = /(?:\b(?:(?:ba|z|da)?sh|powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-\w*c\w*|\bcmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|\b(?:iex|Invoke-Expression)(?:\s+-Command)?|\bssh(?:\s+-\S+)*\s+\S+)\s*$/i
-    return command.replace(/@'\r?\n[\s\S]*?\n'@|@"\r?\n[\s\S]*?\n"@|'(?:[^']|'')*'|"(?:`[\s\S]|""|[^"`])*"|(?<=^|\s)#[^\n]*/g, (q, at, s) => (q[0] === "#" ? "" : RUNS.test(s.slice(Math.max(0, at - 300), at)) ? ` ${q.replace(/^@?['"]|['"]@?$/g, "")} ` : "''"))
+    const RUNS = /(?<![\w.-])(?:(?:ba|z|da)?sh(?:\.exe)?\s(?:[^;|&\n]*\s)?-[a-z]*c|(?:powershell|pwsh)(?:\.exe)?\s(?:[^;|&\n]*\s)?-c(?:o|om|omm|omma|omman|ommand)?:?|powershell(?:\.exe)?\s+(?:-?\w+\s+)*|cmd(?:\.exe)?\s(?:[^;|&\n]*\s)?\/[ck]|(?:iex|Invoke-Expression)(?:\s+-c[a-z]*)?[\s:(]*|ssh(?:\s+-\S+)*\s+\S+)\s*$/i
+    return command.replace(/`[\s\S]|@'\r?\n[\s\S]*?\n'@|@"\r?\n[\s\S]*?\n"@|'(?:[^']|'')*'|"(?:`[\s\S]|""|[^"`])*"|<#[\s\S]*?#>|(?<=^|[\s;(){}|&])#[^\n]*/g, (q, at, s) => (q[0] === "`" ? q : /^<?#/.test(q) ? " " : RUNS.test(s.slice(Math.max(0, at - 300), at)) ? ` ${q.replace(/^@?['"]|['"]@?$/g, "")} ` : "''"))
   }
   const RUNS = /(?:\b(?:ba|z|da)?sh\s+(?:-\w+\s+)*-\w*c\w*|\beval|\bssh(?:\s+-\S+)*\s+\S+)\s*$/
   let out = command.replace(/<<-?\s*(['"]?)(\w+)\1([^\n]*)\n([\s\S]*?)\n\s*\2(?=\s|$)/g, (all, _q, tag, rest, body, at, s) =>
@@ -1120,7 +1128,7 @@ function runCheck(c, files, root, config, { deadline, session, keep = [] }) {
     const closed = [...(config.protect ?? []).map((p) => p.glob), ...(existsSync(fixFlag(root)) ? [config.tests ?? []] : [])].flat()
     const before = new Map(files.filter((f) => !keep.includes(f) && !matches(posixRelative(root, f), closed)).map((f) => [f, readFileSync(f)]))
     // What it could not mend, `run` reports. Killed in the middle of a write, it may leave half a file.
-    if (before.size && run(fill(c.fix, [...before.keys()]), cwd, config, timeout()).pending)
+    if (before.size && timedOut(fill(c.fix, [...before.keys()]), cwd, config, timeout()))
       for (const [f, text] of before) if (!existsSync(f) || !readFileSync(f).equals(text)) writeFileSync(f, text)
   }
   const command = fill(c.run, files)
@@ -1539,7 +1547,7 @@ function missingPrograms(root, c) {
 }
 
 // Sentences of an instruction file that say who approves a spec, who merges, or what follows the last review.
-const DELEGABLE_PROSE = /\b(approv|delegat)\w*[^.]*\bspecs?\b|\bspecs?\b[^.]*\bapprov|\bmerges?\b[^.]*\b(review|CI)\b|\bafter the (third|last) (review|round)\b/i
+const DELEGABLE_PROSE = /\b(approv|delegat)\w*[^.]*\bspecs?\b|\bspecs?\b(?:[^.]|\.\w)*\bapprov|\bmerges?\b[^.]*\b(review|CI)\b|\b(owner|user|I|me)\b[^.]*\bmerg(e|es|ing)\b|\bafter the (third|last) (review|round)\b/i
 
 /** What could be better but is no fault, so only `doctor` says it. */
 function hints(root, c) {

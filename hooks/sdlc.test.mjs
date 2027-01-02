@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { execFileSync, spawnSync } from "node:child_process"
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { basename, dirname, join } from "node:path"
+import { homedir, tmpdir } from "node:os"
+import { basename, dirname, join, relative } from "node:path"
 import { after, test } from "node:test"
 import { fileURLToPath } from "node:url"
 
@@ -2180,6 +2180,16 @@ test("PowerShell (real payload): the bans and gates of the shell hold there too"
     "bash -c 'npm install x'",
     'Invoke-Expression "npm install x"',
     "# don't\nnpm install 'x'",
+    "<# don't use yarn #>\nnpm install 'x'",
+    "ls;# don't\nnpm install 'x'",
+    'echo `"hi`"; npm install "x"',
+    'iex -c "npm install x"',
+    'Invoke-Expression -Command:"npm install x"',
+    'iex ("npm install x")',
+    'iex("npm install x")',
+    'powershell "npm install x"',
+    'powershell -ExecutionPolicy Bypass "npm install x"',
+    'pwsh -Command:"npm install x"',
   ]) assert.equal(kind(bad), "denyBash", bad)
   for (const ok of [
     "git commit -m \"docs: never npm install x\"",
@@ -2187,6 +2197,8 @@ test("PowerShell (real payload): the bans and gates of the shell hold there too"
     "Set-Content a.md @'\nit's: npm install x\n'@",
     "Set-Content a.md @\"\nsay \"npm install x\"\n\"@",
     "pnpm add x",
+    'Select-String -Path ci.sh -SimpleMatch "use npm install"',
+    'Select-String -Path run-powershell.md -Pattern "use npm install"',
   ]) assert.equal(kind(ok), null, ok)
   assert.equal(kind("./deploy.ps1"), "approve")
 })
@@ -2199,7 +2211,10 @@ test("PowerShell: the rules follow Set-Location as they follow cd", () => {
     assert.equal(kind(`${go} "${other}"; npm t`), null, go)
     assert.equal(kind(`${go} '${kit}'; npm t`, other), "denyBash", go)
   }
-  assert.equal(kind(`Push-Location "${other}"; ls; Pop-Location; npm t`), "denyBash") // it comes back
+  for (const back of ["Pop-Location", "(Pop-Location)", "Pop-Location|Out-Null", "& { ls; Pop-Location}"])
+    assert.equal(kind(`Push-Location "${other}"; ls; ${back}; npm t`), "denyBash", back)
+  assert.equal(kind(`Set-Location -Path:"${kit}"; npm t`, other), "denyBash")
+  if (process.platform === "win32") assert.equal(kind(`Set-Location ~\\${relative(homedir(), kit)}; npm t`, other), "denyBash")
   assert.equal(kind("Set-Location $d; npm t"), "denyBash") // a folder nobody can know: the session's rules stay
 })
 
@@ -2246,7 +2261,9 @@ test("verifyFull: a malformed list is reported, doctor looks for its programs, a
     assert.match(configProblems(root, { verifyFull }, home).join(), /^verifyFull: must be a list/, JSON.stringify(verifyFull))
   mkdirSync(join(root, "src"))
   writeFileSync(join(root, "src", "a.js"), "1")
-  assert.match(execFileSync("node", [SCRIPT, "doctor"], { cwd: root, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } }), /program not found: no-such-program-abc/)
+  const out = execFileSync("node", [SCRIPT, "doctor"], { cwd: root, encoding: "utf8", env: { ...process.env, SDLC_HOME: home } })
+  assert.match(out, /program not found: no-such-program-abc/)
+  assert.match(out, /match no file: e2e/)
   const s = session(c)
   s.file("src/a.js", "1")
   s.stop()
@@ -2264,11 +2281,15 @@ test("doctor names a generated file with no via, and lines of CLAUDE.md that del
     "- The owner delegated the approval of each stage's spec.",
     "- A Must that was fixed after the third review gets one more scoped review.",
     "- Read the spec before you build. CI runs the whole suite.",
+    "- Only the user merges.",
+    "- Do not merge; I merge myself.",
+    "- Ask me before merging to main.",
+    "- spec.md must be approved by somebody.",
   ].join("\n"))
   const out = execFileSync("node", [SCRIPT, "doctor"], { cwd: root, encoding: "utf8", env: { ...process.env, SDLC_HOME: homeFor() } })
   assert.match(out, /protect: src\/routeTree\.gen\.ts is generated but has no via/)
   assert.doesNotMatch(out, /(api|vendor)\/\*\* is generated/)
-  assert.match(out, /CLAUDE\.md lines 2, 4, 5 /)
+  assert.match(out, /CLAUDE\.md lines 2, 4, 5, 7, 8, 9, 10 /)
   assert.doesNotMatch(start({ cwd: root }), /no via|CLAUDE\.md lines/)
 })
 
@@ -2314,6 +2335,14 @@ test("check.fix that fails or hangs never hides the check", () => {
   writeFileSync(join(slow, "a.ts"), "whole")
   check(edit(slow, "a.ts"))
   assert.equal(readFileSync(join(slow, "a.ts"), "utf8"), "whole")
+  // one that would write after its time is over, under a shell and a child of its own: it is ended, so a later edit stays
+  writeFileSync(join(slow, "late.mjs"), 'import { spawnSync } from "node:child_process"; import { writeFileSync } from "node:fs"\nif (process.argv[3]) setTimeout(() => writeFileSync(process.argv[2], "late"), 2500)\nelse spawnSync(process.execPath, [process.argv[1], process.argv[2], "child"])')
+  writeFileSync(join(slow, ".claude", "sdlc.json"), JSON.stringify({ check: [{ glob: "*.ts", fix: "true; node late.mjs {file}; true", run: "true", timeout: 1 }] }))
+  writeFileSync(join(slow, "a.ts"), "first")
+  check(edit(slow, "a.ts"))
+  writeFileSync(join(slow, "a.ts"), "second")
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 3000)
+  assert.equal(readFileSync(join(slow, "a.ts"), "utf8"), "second")
   // a test in fix mode is read-only, for the formatter too
   const fixing = repo({ check: [{ glob: "*.ts", fix: "printf new > {file}", run: "true" }], tests: ["*.test.ts"] })
   execFileSync("node", [SCRIPT, "fix", "on"], { cwd: fixing })

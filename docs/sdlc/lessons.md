@@ -16,3 +16,7 @@
 - 2026-12-30 `loose-text-match` two command names, or a file with a line number, still counted as a result (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-30 `others-work-blamed` rows of a proof table from an earlier change were held against the session that only edited the file (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
 - 2026-12-30 `scope-added` a hand-off rule nobody asked for went into the change and silenced the "no fresh read" line for committed drafts (skills/sdlc/references/rare-cases.md) | guard: none
+- 2027-01-02 `loose-text-match` the session-start count of lessons matched any line of a class, so it named guarded ones and missed open ones; the function is gone (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2027-01-02 `child-outlives-kill` the time limit ended the shell but not the program it had started, which then wrote over the next edit; the test only tried a program that writes before the limit (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2027-01-02 `loose-text-match` PowerShell comments, escapes and argument forms hid a banned command, and a file name ending in .sh counted as a shell (hooks/sdlc.mjs) | guard: hooks/sdlc.test.mjs
+- 2027-01-02 `docs-behind-code` README and workflow.html kept a flat "no round four" after the owner could hand one over (README.md, docs/workflow.html) | guard: none

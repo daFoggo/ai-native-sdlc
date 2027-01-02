@@ -70,7 +70,7 @@ flowchart LR
 
 - New logic is never lane S, however short it is.
 - New logic in a path you list as risky (auth, money, migrations) needs a spec you approve, even in lane M.
-- What is still open after round three goes to you. There is no round four.
+- What is still open after round three goes to you, unless you handed over one more round (`last-round`, below).
 - The agent commits, pushes and merges only when you ask.
 - You can hand over three of these decisions for good: `"delegated": ["spec", "merge", "last-round"]` in `sdlc.json`. See [what each allows](docs/REFERENCE.md#what-you-can-hand-over).
 - Before a release, two fresh agents audit the whole repo once, for what no single change shows.
